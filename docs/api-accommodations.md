@@ -60,19 +60,25 @@ The spec marks these required and non-nullable. A strict decoder fails the whole
 | `buildFilter.paths`, `buildFilter.ignoredPaths` | `null` when only one side of the filter is set | 2026-08: `ignoredPaths` was `null` on 66 of 190 services | `relax-nullable.py` |
 | `webServiceDetails.openPorts`, `privateServiceDetails.openPorts` | `null` on free-plan services | 2026-08 | `relax-nullable.py` |
 | `postgres.ipAllowList`, `postgresDetail.ipAllowList`, `keyValue.ipAllowList`, `keyValueDetail.ipAllowList` | `null` when external access is off | 2026-12-12: now `[]`, so this looks fixed | `relax-nullable.py` |
-| `postgresDetail.project` | Never present. The spec lists it in `required` but doesn't define it as a property. | 2026-12-12: still absent | `relax-nullable.py` |
 | `GET /logs` → `logs` | `null` when the window has no entries | 2026-12-12: now `[]`, so this looks fixed | `relax-nullable.py` |
 | `GET /task-runs/{id}` → `results` | `null` for any run that returned nothing: failed, canceled, pending or running | 2026-11 | `workflow-quirks.py` |
 | Webhook `eventFilter` | `null` when the webhook gets every event | 2026-11 | `webhook-quirks.py` |
 | `GET /logs/streams/resource` (the whole body) | `null` instead of `[]` when nothing matches | 2026-12-12: still `null` | `stream-quirks.py` |
 
-Two schemas list a property in `required` that isn't defined, so most generators silently drop it:
+These patches only drop the field from `required`; they don't mark it `nullable`. Many generators
+decode an optional field the same way whether it's missing or `null`, and that's all these need. If
+your generator or validator tells an omitted field apart from an explicit `null`, also treat every
+field in this table as nullable.
 
-- `serviceEventWithCursor.cursor`. Render has since started sending a cursor, so a client that
-  defines the field itself can page `GET /services/{id}/events` with cursors like any other list.
-  (2026-08)
-- The metrics datapoint's `unit`. Use the series-level `unit` beside it, which is defined and always
-  sent. (2026-08)
+Since fixed in the spec (checked against `upstream.json` on 2026-12-12): three schemas used to list
+a property in `required` without defining it, so generators silently dropped it.
+
+- `postgresDetail.project`. The spec no longer requires it, and the API still doesn't send it, so
+  the `project` entry in `relax-nullable.py` is now a no-op.
+- `serviceEventWithCursor.cursor`. It's now defined and required, so generated clients can page
+  `GET /services/{id}/events` with cursors like any other list.
+- The metrics datapoint's `unit`. Datapoints now require only `timestamp` and `value`; the unit is
+  on the series.
 
 ## B. Enum values the API sends but the spec doesn't list
 
@@ -91,8 +97,10 @@ constructed from strings), any one of these fails the whole list.
 
 These enums haven't been seen to fail yet, but they describe sets Render keeps adding to: statuses,
 event types, resource kinds and providers. One new value would fail a whole list in a strict
-decoder. In `openapi.json` they are plain strings in **responses only**; request bodies keep the
-enum.
+decoder. In `openapi.json` they are plain strings in responses, and request bodies keep the enum,
+with one exception: a cron job's create body reaches `registryCredential.registry` through
+`envSpecificDetails` and `dockerDetails`, so that request field is a plain string too. Render still
+validates it.
 
 | Area | Fields | Patch |
 |---|---|---|
@@ -121,12 +129,13 @@ The general rule (treat response enums as open) covers these and any others.
 | `GET /task-runs/events` (server-sent events) | A small event object | The whole task run, the same shape as `GET /task-runs/{id}` | 2026-11 | **Client code**: decode only `id` and `status` |
 
 `deployWithCursor` marks neither `deploy` nor `cursor` as required, though the API always sends
-both. That isn't wrong, but it makes generated types needlessly optional.
+both. That isn't wrong, but it makes generated types needlessly optional. (2026-08)
 
 ## E. Wrong status codes
 
-Most generated clients treat an undocumented status as an error, so each of these turns a successful
-call into a failure after Render has already made the change.
+Most generated clients treat an undocumented status as an error. An unexpected 2xx makes a call
+that worked look like a failure, even after Render has made the change. An unexpected 4xx skips the
+error handling the spec documents for that operation.
 
 | Operation | Spec | API | Live | Fix |
 |---|---|---|---|---|
@@ -171,7 +180,7 @@ field (`type`) is on the parent object, so the spec can't express this as it's s
 | About 250 `$ref`s point into `#/paths/...` or inside a component (`#/components/schemas/x/properties/y`). Many generators (including Swift's and several Rust ones) follow only refs to whole components. | `flatten-path-refs.py` inlines them. The result describes the same schema. |
 | `anyOf`/`oneOf`/`allOf` with a single member | `flatten-path-refs.py` replaces them with the member |
 | The 14 `/metrics/*` endpoints each define the same series shape inline, so generators emit 14 unrelated types | Not patched. Define one shared series type in client code, or a patch could add a shared component. |
-| The OAuth device flow endpoints aren't in the spec, and the token endpoint wants a JSON body sent with an `application/x-www-form-urlencoded` Content-Type | **Client code**. Copy what Render's open-source CLI sends. |
+| The OAuth device flow endpoints aren't in the spec, and the token endpoint wants a JSON body sent with an `application/x-www-form-urlencoded` Content-Type | **Client code**. Copy what Render's open-source CLI sends. (2026-08: copied from the CLI and used for every sign-in since; whether the token endpoint would also accept a matching Content-Type wasn't tested) |
 
 ## I. Behaviour the spec doesn't describe
 

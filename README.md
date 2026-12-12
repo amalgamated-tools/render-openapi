@@ -54,7 +54,7 @@ removed since the previous release.
 
 [`docs/api-accommodations.md`](docs/api-accommodations.md) lists every known difference between
 the spec and the live API, language-neutrally: what each patch fixes, and what a client still has to
-handle in code because a spec can't express it.
+handle in code because it isn't patched yet or OpenAPI can't fully express it.
 
 Most patches were found while building render-swift, so their docstrings mention Swift's generator.
 The underlying mismatches are in Render's API and affect any strict decoder.
