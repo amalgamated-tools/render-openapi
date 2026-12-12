@@ -8,8 +8,9 @@ and what the live API at `https://api.render.com/v1` accepts and returns, and wh
 do about each one. It applies to any SDK, whatever the language or generator.
 
 Each entry says what the spec claims, what the API does, and what to do. Where `openapi.json` in this
-repo already fixes it, the entry names the patch in `Scripts/`. If you generate from `openapi.json`,
-those are handled for you. Entries marked **Client code** need handling outside the patched spec,
+repo addresses it, the entry names the patch in `Scripts/`. If you generate from `openapi.json`,
+those patches are already applied, though some generators still need the extra handling noted
+beside an entry. Entries marked **Client code** need handling outside the patched spec,
 either because no patch exists yet or because OpenAPI can't fully express the behaviour.
 
 The **Live** date is the most recent check against the real API. Entries dated 2026-08 and 2026-11
@@ -65,10 +66,12 @@ The spec marks these required and non-nullable. A strict decoder fails the whole
 | Webhook `eventFilter` | `null` when the webhook gets every event | 2026-11 | `webhook-quirks.py` |
 | `GET /logs/streams/resource` (the whole body) | `null` instead of `[]` when nothing matches | 2026-12-12: still `null` | `stream-quirks.py` |
 
-These patches only drop the field from `required`; they don't mark it `nullable`. Many generators
-decode an optional field the same way whether it's missing or `null`, and that's all these need. If
-your generator or validator tells an omitted field apart from an explicit `null`, also treat every
-field in this table as nullable.
+For object properties, these patches drop the field from `required` without marking it `nullable`.
+Many generators decode a missing property and an explicit `null` the same way, and that's all these
+need. If your generator or validator tells them apart, also allow `null` for these properties.
+
+`GET /logs/streams/resource` is different: the whole response body can be JSON `null`, so
+`stream-quirks.py` marks the response itself `nullable`. Treat a `null` body as an empty list.
 
 Since fixed in the spec (checked against `upstream.json` on 2026-12-12): three schemas used to list
 a property in `required` without defining it, so generators silently dropped it.
