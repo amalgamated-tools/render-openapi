@@ -48,6 +48,8 @@ jobs:
           {
             echo "Patched Render OpenAPI spec as of $(git log -1 --format=%cs) (\`$(git rev-parse --short HEAD)\`)."
             echo
+            echo "Unofficial: not made, endorsed or supported by Render. Render's official SDKs are at https://github.com/render-oss/sdk."
+            echo
             if [ -n "$previous" ]; then
               git show "$previous:openapi.json" > "$RUNNER_TEMP/previous.json"
               echo "## Changes since $previous"

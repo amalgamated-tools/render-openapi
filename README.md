@@ -2,7 +2,8 @@
 
 Render's public OpenAPI spec, patched to match what the live API actually accepts and returns.
 
-> **Unofficial.** This project is not made, endorsed or supported by Render.
+> **Unofficial.** This project is not made, endorsed or supported by Render. For Render's official
+> SDKs (currently TypeScript and Python), see [render-oss/sdk](https://github.com/render-oss/sdk).
 
 Render publishes its [OpenAPI spec](https://api-docs.render.com) unversioned, and it doesn't always
 match the live API. Some fields marked required come back `null`, some enums are missing values
