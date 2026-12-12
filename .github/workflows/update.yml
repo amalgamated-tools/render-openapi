@@ -1,0 +1,108 @@
+name: Spec update
+
+# Render publishes its OpenAPI spec unversioned and changes it without notice. Every day this
+# downloads it, re-applies the patches and, if anything changed, opens (or refreshes) a pull request
+# on the spec-update branch. Merging it publishes a release that the SDKs pick up.
+#
+# A PR opened with GITHUB_TOKEN doesn't trigger CI, so this job runs the same check itself and
+# reports the result in the PR body.
+on:
+  schedule:
+    - cron: '0 12 * * *' # daily, 12:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: spec-update
+  cancel-in-progress: false
+
+env:
+  BRANCH: spec-update
+
+# Explicit `bash` adds pipefail; the default shell is `bash -e`, under which a failing command piped
+# into `tee` or `grep` would read as a success.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  update:
+    name: Re-vendor and re-patch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Update
+        id: update
+        continue-on-error: true
+        run: |
+          cp upstream.json "$RUNNER_TEMP/old-upstream.json"
+          cp openapi.json "$RUNNER_TEMP/old-openapi.json"
+          Scripts/update.sh 2>&1 | tee "$RUNNER_TEMP/update.log"
+
+      - name: Check for changes
+        id: diff
+        run: |
+          if [ "${{ steps.update.outcome }}" != success ]; then
+            echo "::error::Scripts/update.sh failed: a patch no longer applies to the live spec."
+            exit 1
+          fi
+          if git diff --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No changes: the committed spec matches upstream." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check
+        id: check
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
+        run: Scripts/check.sh
+
+      - name: Open or update the pull request
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_OUTCOME: ${{ steps.check.outcome }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add -A && git commit -qm "Re-vendor the Render spec"
+          git push -f origin "$BRANCH"
+
+          if [ "$CHECK_OUTCOME" = success ]; then
+            result="Passed."
+          else
+            result="**Failed.** See the [workflow run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
+          fi
+          {
+            echo "Render's live OpenAPI spec differs from the committed copy. This re-vendors it and re-applies the patches."
+            echo
+            echo "## Upstream changes"
+            echo
+            Scripts/spec-changes.sh "$RUNNER_TEMP/old-upstream.json" upstream.json
+            echo
+            echo "### Files"
+            echo
+            echo '```'
+            git diff --stat HEAD~1
+            echo '```'
+            echo
+            echo "### Reproducibility check"
+            echo
+            echo "$result"
+            echo
+            echo "Merging publishes a new release; render-swift and the other SDKs pick it up from there."
+          } > "$RUNNER_TEMP/body.md"
+
+          if [ -n "$(gh pr list --head "$BRANCH" --state open --json number -q '.[0].number')" ]; then
+            gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base main --head "$BRANCH" \
+              --title "Re-vendor the Render spec" --body-file "$RUNNER_TEMP/body.md"
+          fi

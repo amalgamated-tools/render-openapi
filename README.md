@@ -1,0 +1,79 @@
+# render-openapi
+
+Render's public OpenAPI spec, patched to match what the live API actually accepts and returns.
+
+> **Unofficial.** This project is not made, endorsed or supported by Render.
+
+Render publishes its [OpenAPI spec](https://api-docs.render.com) unversioned, and it doesn't always
+match the live API. Some fields marked required come back `null`, some enums are missing values
+Render still sends, and a few endpoints return a different shape or status than documented. A client
+generated with strict decoding fails on these, often on a whole list because of one item.
+
+This repo applies a set of small, documented patches to the spec, so every SDK generated from it
+gets the same fixes. It's the shared input for:
+
+- [render-swift](https://github.com/amalgamated-tools/render-swift)
+
+## Files
+
+| File | What it is |
+|---|---|
+| `upstream.json` | Render's spec as published, pretty-printed. Never edited by hand. |
+| `openapi.json` | `upstream.json` with every patch applied. Generate SDKs from this. |
+| `Scripts/*.py` | One patch each. The docstring says what it fixes and how it was found. |
+| `Scripts/patch.sh` | Applies the patches, in order, to a spec file. |
+| `Scripts/update.sh` | Downloads the live spec into `upstream.json` and rebuilds `openapi.json`. |
+| `Scripts/check.sh` | Confirms `openapi.json` is exactly what the patches produce, and that they're idempotent. |
+
+## Using it
+
+Pin a release and download its `openapi.json`:
+
+```sh
+curl -sSfL -o openapi.json \
+  https://github.com/amalgamated-tools/render-openapi/releases/download/2026.12.12/openapi.json
+```
+
+Releases are tagged by date. A new one is published whenever `openapi.json` changes on `main`,
+whether from an upstream change or a new patch. The release notes list the operations added and
+removed since the previous release.
+
+## Kinds of patch
+
+- **The spec disagrees with the live API.** A wrong success status, an undocumented response
+  envelope, fields marked required that come back `null`, enum values the API sends but the spec
+  doesn't list.
+- **Closed enums made open.** Statuses and kinds Render adds over time become plain strings in
+  responses, so one new value can't fail a whole list.
+- **Ambiguous unions.** `oneOf`s without a discriminator are reordered or loosened so first-match
+  decoders pick the right member.
+- **Generator compatibility.** `$ref`s into `#/paths/…` are inlined, because most generators only
+  follow refs to whole components. Numeric query parameters Render parses as integers are typed
+  `integer`.
+
+Most patches were found while building render-swift, so their docstrings mention Swift's generator.
+The underlying mismatches are in Render's API and affect any strict decoder.
+
+## Updating
+
+A scheduled workflow runs `Scripts/update.sh` every day. If anything changed, it opens a pull request
+listing the operations added and removed. To do it by hand:
+
+```sh
+Scripts/update.sh
+Scripts/check.sh
+```
+
+To add a patch, write a script in `Scripts/` that edits the spec in place and is idempotent, add it
+to `Scripts/patch.sh`, then rebuild:
+
+```sh
+cp upstream.json openapi.json && Scripts/patch.sh openapi.json
+Scripts/check.sh
+```
+
+Requires `bash`, `curl`, `jq` and Python 3.
+
+## License
+
+[MIT](LICENSE)

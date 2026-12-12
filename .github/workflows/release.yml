@@ -1,0 +1,60 @@
+name: Release
+
+# Publishes a release whenever the patched spec on main changes, whether from an upstream re-vendor
+# or a new patch. Tags are dates (2026.12.12, then 2026.12.12.1 for a second release that day);
+# SDKs pin a tag and update from the latest release.
+on:
+  push:
+    branches: [main]
+    paths: [openapi.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    name: Publish the patched spec
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Check
+        run: Scripts/check.sh
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(date -u +%Y.%m.%d)
+          tag=$base
+          n=0
+          while git rev-parse -q --verify "refs/tags/$tag" > /dev/null; do
+            n=$((n + 1))
+            tag="$base.$n"
+          done
+
+          previous=$(gh release view --json tagName -q .tagName 2>/dev/null || true)
+          {
+            echo "Patched Render OpenAPI spec as of $(git log -1 --format=%cs) (\`$(git rev-parse --short HEAD)\`)."
+            echo
+            if [ -n "$previous" ]; then
+              git show "$previous:openapi.json" > "$RUNNER_TEMP/previous.json"
+              echo "## Changes since $previous"
+              echo
+              Scripts/spec-changes.sh "$RUNNER_TEMP/previous.json" openapi.json
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+
+          gh release create "$tag" openapi.json upstream.json \
+            --target "$GITHUB_SHA" --title "$tag" --notes-file "$RUNNER_TEMP/notes.md"
