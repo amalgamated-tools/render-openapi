@@ -9,13 +9,14 @@ do about each one. It applies to any SDK, whatever the language or generator.
 
 Each entry says what the spec claims, what the API does, and what to do. Where `openapi.json` in this
 repo already fixes it, the entry names the patch in `Scripts/`. If you generate from `openapi.json`,
-those are handled for you; the entries marked **Client code** are not, because a spec can't
-express them.
+those are handled for you. Entries marked **Client code** need handling outside the patched spec,
+either because no patch exists yet or because OpenAPI can't fully express the behaviour.
 
-The **Live** line is the most recent check against the real API. Entries found in 2026-08 and
-2026-11 were measured against real workspaces; the ones marked 2026-12-12 were re-checked read-only
-that day. When Render fixes one, the patch should be deleted rather than left in place, so a later
-change in the API isn't hidden.
+The **Live** date is the most recent check against the real API. Entries dated 2026-08 and 2026-11
+were measured against real workspaces; the ones marked 2026-12-12 were re-checked read-only that
+day. Entries read from the spec or Render's behaviour without a live test say so. When Render fixes
+one, the patch should be deleted rather than left in place, so a later change in the API isn't
+hidden.
 
 ## Contents
 
@@ -69,8 +70,9 @@ Two schemas list a property in `required` that isn't defined, so most generators
 
 - `serviceEventWithCursor.cursor`. Render has since started sending a cursor, so a client that
   defines the field itself can page `GET /services/{id}/events` with cursors like any other list.
+  (2026-08)
 - The metrics datapoint's `unit`. Use the series-level `unit` beside it, which is defined and always
-  sent.
+  sent. (2026-08)
 
 ## B. Enum values the API sends but the spec doesn't list
 
@@ -126,12 +128,12 @@ both. That isn't wrong, but it makes generated types needlessly optional.
 Most generated clients treat an undocumented status as an error, so each of these turns a successful
 call into a failure after Render has already made the change.
 
-| Operation | Spec | API | Fix |
-|---|---|---|---|
-| `GET /disks/{diskId}/snapshots` | `201` (on a GET) | `200` | `disk-quirks.py` |
-| `PUT /services/{id}/secret-files/{name}` | `201` | `200` | **Client code**: accept any 2xx |
-| `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | **Client code**: accept any 2xx |
-| `GET /services/{id}/routes` on a service that isn't a static site | `406` | `400` "invalid service type. Only static sites have routes" | **Client code**: routes and headers exist only on static sites |
+| Operation | Spec | API | Live | Fix |
+|---|---|---|---|---|
+| `GET /disks/{diskId}/snapshots` | `201` (on a GET) | `200` | 2026-11 | `disk-quirks.py` |
+| `PUT /services/{id}/secret-files/{name}` | `201` | `200` | 2026-08 | **Client code**: accept any 2xx |
+| `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | 2026-08 | **Client code**: accept any 2xx |
+| `GET /services/{id}/routes` on a service that isn't a static site | `406` | `400` "invalid service type. Only static sites have routes" | 2026-08 | **Client code**: routes and headers exist only on static sites |
 
 Since fixed in the spec: `POST /environments/{id}/resources` used to be documented as `200` while
 the API sent `201`; the spec now says `201`. `POST /services/{id}/deploys` documents both of its
@@ -179,18 +181,18 @@ field (`type`) is on the parent object, so the spec can't express this as it's s
 - **Render doesn't validate edge rules and renumbers priorities itself.** Duplicate routes, duplicate
   headers and `priority: 0` are all accepted with `201`. Deleting a rule renumbered the rest (1, 2,
   9 became 2, 3, 10), keeping their order. (2026-08)
-- **Deletes are idempotent, updates aren't.** `DELETE` on an unknown route or header ID answers
-  `204`; `PATCH` on a missing route answers `404`. (2026-08)
+- **Deletes and updates handle a missing resource differently.** `DELETE` on an unknown route or
+  header ID answers `204`; `PATCH` on a missing route answers `404`. (2026-08)
 - **Webhook event filters aren't validated on update.** `POST /webhooks` checks each event type, but
   `PATCH` stores any string, which is one reason `eventFilter` items have to be read as open strings.
   Sending `eventFilter: []` in a `PATCH` doesn't clear the filter. (2026-11)
 - **`GET /logs` pages by time, not cursor.** It returns `{hasMore, nextStartTime, nextEndTime}`, and
-  both ends of each window are inclusive, so de-duplicate lines by ID across pages.
+  both ends of each window are inclusive, so de-duplicate lines by ID across pages. (2026-08)
 - **`/logs/subscribe` replays recent lines on connect**, not in order relative to what you've already
-  loaded.
-- **Build logs contain ANSI escape codes.**
-- **Log filter values differ by runtime.** Use `GET /logs/values` rather than a fixed list.
-- **`unitless` is a real `unit` string** on request and instance counts.
+  loaded. (2026-08)
+- **Build logs contain ANSI escape codes.** (2026-08)
+- **Log filter values differ by runtime.** Use `GET /logs/values` rather than a fixed list. (2026-08)
+- **`unitless` is a real `unit` string** on request and instance counts. (2026-08)
 - **`GET /task-runs/events` sends only terminal states.** Nothing reports pending → running, so
   poll for that. A run that has already finished gets its event as soon as the stream opens, and the
   stream closes once every requested run has finished. (2026-11)
@@ -198,3 +200,4 @@ field (`type`) is on the parent object, so the spec can't express this as it's s
   window starts mid-day, and hourly buckets over a week answer `500`. (2026-11)
 - **A workspace without a log or metrics stream** answers `404` on `GET /logs/streams/owner/{ownerId}`
   and `GET /metrics-stream/{ownerId}`. The spec allows this, but it means "none set", not an error.
+  (2026-12)
