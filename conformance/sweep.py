@@ -6,6 +6,7 @@
 """Delete what conformance runs left behind in the conformance workspace.
 
     uv run conformance/sweep.py                       after a crashed or killed run
+    uv run conformance/sweep.py --run-id <id>         also delete run <id>'s unledgered leftovers, by name
     uv run conformance/sweep.py --delete-unledgered   also delete `conformance-` resources no ledger lists
 
 record.py calls sweep() at the end of every run, limited to that run.
@@ -17,12 +18,14 @@ record.py calls sweep() at the end of every run, limited to that run.
    A project (deleting one deletes its environments) goes only if every environment it holds is
    ledgered; a project holding any other environment is left alone, in this pass and the next.
 2. Resources in the workspace named exactly as this run names things (`conformance-<run-id>-<suffix>`,
-   suffixes from scenarios.SUFFIXES) are deleted too: a create that succeeded just before a crash
-   never reached the ledger. record.py refuses to start if any such name is already taken, so a
-   name never adopts a resource from before the run. A project found this way has no ledgered environments, so it goes
-   only if it has none. Other `conformance-` resources belong to some other run (perhaps one
-   still going, or the free database scenarios/postgres.py leaves alone), so they're only listed,
-   unless --delete-unledgered is given.
+   suffixes from scenarios.SUFFIXES) but in no ledger are reported and kept: a name is not proof
+   that this run created them (another checkout may use the same run ID, or someone may have made
+   or renamed one mid-run). A create that succeeded just before a crash never reached the ledger
+   and lands here too; once a person has looked, `sweep.py --run-id <id>` deletes them. A project
+   found this way has no ledgered environments, so even then it goes only if it has none. Other
+   `conformance-` resources belong to some other run (perhaps one still going, or the free
+   database scenarios/postgres.py leaves alone), so they're only listed, unless
+   --delete-unledgered is given.
 3. Exits non-zero if anything it set out to delete is still there, whether ledgered (re-read by ID)
    or found by name. A list or ownership lookup that fails counts as a failure, never as "gone".
 """
@@ -123,8 +126,13 @@ def _leftovers(c: Client, prefix: str | None) -> list[tuple[str, str, str]]:
     for path, kind in KINDS:
         for item in c.list_all(path, {"ownerId": c.owner}):
             id = _entry_id(item, path)
-            if _matches(str(item.get("name", "")), prefix) and _owner_of(item) in (None, c.owner):
-                out.append((kind, id, item["name"]))
+            name = item.get("name")
+            if not isinstance(name, str):
+                # Every kind listed here has a name; without it, whether this is one of the names
+                # being looked for can't be told, and skipping it could hide exactly that.
+                raise ListError(f"GET {path}: {id} has no usable name ({type(name).__name__})")
+            if _matches(name, prefix) and _owner_of(item) in (None, c.owner):
+                out.append((kind, id, name))
     return out
 
 
@@ -148,19 +156,21 @@ def _delete_project(c: Client, pid: str) -> bool:
     return True
 
 
-def sweep(c: Client, prefix: str | None, extra_ledgers: list[Path] = (), delete_unledgered: bool = False) -> int:
-    """Delete ledgered resources, then unledgered ones named as this run (`prefix`) names them; a
-    prefix of None (the standalone sweep) means no run's names. With delete_unledgered, every
-    `conformance-` resource counts as unledgered-but-ours. Returns how many resources it meant to
+def sweep(c: Client, prefix: str | None, extra_ledgers: list[Path] = (), delete_unledgered: bool = False,
+          delete_named: bool = False) -> int:
+    """Delete ledgered resources. Unledgered ones named as this run (`prefix`) names them are
+    reported and kept, unless delete_named (a person asked for that run's leftovers by name); a
+    prefix of None means no run's names. With delete_unledgered, every `conformance-` resource
+    counts as unledgered-but-ours. Returns how many resources it meant to
     delete remain, or 1 if a list or lookup failed."""
     try:
-        return _sweep(c, prefix, extra_ledgers, delete_unledgered)
+        return _sweep(c, prefix, extra_ledgers, delete_unledgered, delete_named)
     except ListError as e:
         print(f"!!! couldn't finish the sweep: {e}")
         return 1
 
 
-def _sweep(c: Client, prefix: str, extra_ledgers: list[Path], delete_unledgered: bool) -> int:
+def _sweep(c: Client, prefix: str, extra_ledgers: list[Path], delete_unledgered: bool, delete_named: bool) -> int:
     owned = Owned(c)
     entries = list(c.ledger.entries)
     for lp in extra_ledgers:
@@ -186,7 +196,7 @@ def _sweep(c: Client, prefix: str, extra_ledgers: list[Path], delete_unledgered:
         deleted.append(e)
 
     target = None if delete_unledgered else prefix
-    if target is not None or delete_unledgered:
+    if delete_unledgered or (delete_named and target is not None):
         for kind, id, name in _leftovers(c, target):
             if id in done:
                 continue  # the ledger pass already decided; a project it kept stays kept
@@ -206,7 +216,11 @@ def _sweep(c: Client, prefix: str, extra_ledgers: list[Path], delete_unledgered:
             if owned.check(e["kind"], e["id"], e["delete"])]
     if target is not None or delete_unledgered:
         seen = {x[1] for x in left}
-        left += [x for x in _leftovers(c, target) if x[1] not in seen]
+        named = [x for x in _leftovers(c, target) if x[1] not in seen]
+        if named and not (delete_unledgered or delete_named):
+            print(f"!!! named as this run names things but in no ledger, so kept; if this run made them,"
+                  f" delete them with: uv run conformance/sweep.py --run-id {prefix[len(NAME_PREFIX):-1]}")
+        left += named
     for kind, id, name in left:
         print(f"!!! still present: {kind} {id} {name}")
     if not delete_unledgered:
@@ -223,14 +237,17 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--delete-unledgered", action="store_true",
                     help="also delete conformance- resources that no ledger lists")
+    ap.add_argument("--run-id", help="also delete unledgered resources named exactly as this run names things")
     args = ap.parse_args()
     run_dir = OUT / ("sweep-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S"))
     c = make_client(run_dir)
     verify_owner(c)
     c.writes_allowed = True
     ledgers = [p for p in OUT.glob("*/ledger.jsonl") if p.parent != run_dir]
-    # With no run of its own, only ledgered resources are deleted unless --delete-unledgered.
-    return 1 if sweep(c, None, ledgers, args.delete_unledgered) else 0
+    # With no run of its own, only ledgered resources are deleted, unless a person names a run
+    # (--run-id) or asks for every conformance- resource (--delete-unledgered).
+    prefix = NAME_PREFIX + args.run_id + "-" if args.run_id else None
+    return 1 if sweep(c, prefix, ledgers, args.delete_unledgered, delete_named=bool(args.run_id)) else 0
 
 
 if __name__ == "__main__":

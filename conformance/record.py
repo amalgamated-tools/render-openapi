@@ -305,8 +305,10 @@ def main() -> int:
         print(f"workspace {c.owner}: {named[0].get('name')!r}" if named else f"workspace {c.owner}: not visible to this key")
     else:
         print(f"workspace {c.owner}: {verify_owner(c).get('name')!r}")
-        # The sweep deletes unledgered resources by this run's names, so those names must be free
-        # before the run writes anything. Run IDs are random by default; a chosen one may not be.
+        # This run's names must be free before it writes anything: the sweep reports unledgered
+        # resources with them as this run's possible leftovers. Run IDs are random by default; a
+        # chosen one may not be. The sweep never deletes by name alone, so this is about clear
+        # reports, not safety.
         try:
             taken = sweep.names_in_use(c, name(run_id, ""))
         except ListError as e:

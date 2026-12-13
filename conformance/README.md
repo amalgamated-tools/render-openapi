@@ -76,24 +76,25 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    listed before `/postgres`) waits for later operations rather than being skipped.
 3. **Teardown**: runs the queued deletes, the last scenario first, each in the order it was written.
 4. **Sweep**: deletes everything in the ledger that is shown to be in the conformance workspace
-   (its owner ID matches, or it's in the list filtered to that workspace), then anything named
-   exactly as this run names things (`conformance-<run-id>-<suffix>`, suffixes from
-   `scenarios.SUFFIXES`), which catches a create that never reached the ledger. Deleting a project
-   deletes its environments, so a project goes only if every environment in it is ledgered, in
-   both passes and in the scenario's own teardown (checked just before the `DELETE`). A project
-   found only by name has no ledgered environments, so it's kept unless it has none. Other
+   (its owner ID matches, or it's in the list filtered to that workspace). It never deletes by name
+   alone: a resource named exactly as this run names things (`conformance-<run-id>-<suffix>`,
+   suffixes from `scenarios.SUFFIXES`) but in no ledger is reported as left, and the run fails. That
+   catches a create that never reached the ledger, but the name doesn't prove this run made it
+   (another checkout may use the same run ID). Once you've looked, `uv run conformance/sweep.py
+   --run-id <id>` deletes them. Deleting a project deletes its environments, so a project goes only
+   if every environment in it is ledgered, in every pass and in the scenario's own teardown
+   (checked just before the `DELETE`); one found only by name goes only if it has none. Other
    `conformance-*` resources, such as another run's or the free database the Postgres scenario
    leaves alone, are listed, not deleted. It exits non-zero if anything it set out to delete is
    still there (ledgered resources are re-read by ID), or if a list or ownership lookup fails or
    returns something it can't judge (a `null` list, a list entry with no ID, a full page with no
-   cursor to the next, a body that isn't the resource asked for, an environment with no project):
+   cursor to the next, an entry with no name, a body that isn't the resource asked for, an environment with no project):
    only a 404 counts as gone.
 
 `record.py` reserves `out/<run-id>/` atomically and refuses a run ID that already has a folder,
 or that ends in a suffix's first word (`-prj`), so two runs never share names. Before any write
-it also refuses if the workspace already has a resource with one of the run's names, since the
-sweep would take it for the run's own leftover. The default ID,
-and the one `run.sh` makes, ends in a random tail, so runs started in the same second differ. Each
+it also refuses if the workspace already has a resource with one of the run's names, so the sweep's
+report of unledgered leftovers means this run. The default ID, and the one `run.sh` makes, ends in a random tail, so runs started in the same second differ. Each
 recording gets a `run.json`; `check.py` and `replay_python.py` with no argument take the latest
 recording by its start time that has at least one exchange, never a `sweep-…` folder, and stop
 with an error on a recording with none.
@@ -127,10 +128,10 @@ Each operation lands in one class:
 | Class | Meaning | What to do |
 |---|---|---|
 | New drift | Fails even the patched spec | Write a patch, or add a **Client code** row to `docs/api-accommodations.md` |
-| Documented drift | Fails the patched spec, but only as a **Client code** row in the doc describes, each error judged on its own: a schema failure on a success for a body-shape row, and only one
-matching that row's patterns in `BODY_ERRORS` in `check.py` (none are listed yet); "status not declared" only on a status row's status, or on 400 for a parameter row. An undeclared success is still held to the declared success's body, and an empty or non-JSON body is never documented | Refresh that row's **Live** date |
+| Documented drift | Fails the patched spec, but only as a **Client code** row in the doc describes, each error judged on its own: a schema failure on a success for a body-shape row, and only one matching that row's patterns in `BODY_ERRORS` in `check.py` (none are listed yet); "status not declared" only on a status row's status, or on 400 for a parameter row. An undeclared status is still held to the bodies declared for its class (a 200 to the 201's, a 400 to the error body), and an empty or non-JSON body is never documented | Refresh that row's **Live** date |
 | Patch still needed | Fails upstream, passes patched | Refresh the patch's **Live** date |
-| Possibly fixed | Passes upstream, and a patch touches its schemas | See below |
+| Possibly fixed | Passes upstream, a patch touches its schemas, and at least one call succeeded | See below |
+| Patched, success not seen | As above, but every call failed (a declared 400, 404...), so the patched response wasn't seen | Get a successful call before judging the patch |
 | Conforms | Passes both; no patch touches it | Nothing |
 
 "Possibly fixed" is a prompt, not a verdict. A patch that widens an enum touches every operation

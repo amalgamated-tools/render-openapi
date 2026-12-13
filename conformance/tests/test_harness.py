@@ -223,14 +223,53 @@ def test_malformed_environment_entry_keeps_project(tmp_path):
 
 # --------------------------------------------------------------------------- scope of the sweep
 
-def test_sweep_matches_this_runs_names_exactly(tmp_path):
+def test_named_sweep_matches_this_runs_names_exactly(tmp_path):
     fake = FakeRender({
         "srv-1111111111111111": dict(kind="service", name=PREFIX + "srv", ownerId=OWN),
         "srv-2222222222222222": dict(kind="service", name="conformance-r1-x-srv", ownerId=OWN),
         "srv-3333333333333333": dict(kind="service", name=PREFIX + "unknown-suffix", ownerId=OWN),
     })
-    assert sweep.sweep(client(tmp_path, fake), PREFIX) == 0
+    assert sweep.sweep(client(tmp_path, fake), PREFIX, delete_named=True) == 0
     assert fake.deletes == ["/services/srv-1111111111111111"]
+
+
+def test_sweep_never_deletes_by_name_alone(tmp_path):
+    """A resource with this run's name but in no ledger is reported, and the run fails; only a
+    person asking for that run's leftovers by name (sweep.py --run-id) deletes it."""
+    fake = FakeRender({SRV: dict(kind="service", name=PREFIX + "srv", ownerId=OWN)})
+    assert sweep.sweep(client(tmp_path, fake), PREFIX) == 1
+    assert fake.deletes == [] and SRV in fake.state
+
+
+def test_resource_named_after_preflight_survives_the_run(tmp_path, monkeypatch):
+    """Another checkout with the same run ID (or a person) makes a resource with one of this run's
+    names after the preflight passed, under a scenario that never makes that name."""
+    fake = FakeRender({})
+    c = client(tmp_path / "c", fake)
+    c.writes_allowed = False
+
+    class Other:
+        @staticmethod
+        def run(c, run_id):
+            fake.state[SRV] = dict(kind="service", name=PREFIX + "srv", ownerId=OWN)
+
+    monkeypatch.setattr(record, "OUT", tmp_path / "out")
+    monkeypatch.setattr(record, "make_client", lambda run_dir, reader=False: c)
+    monkeypatch.setattr(record, "verify_owner", lambda c: {"name": "conformance"})
+    monkeypatch.setattr(record.importlib, "import_module", lambda m: Other)
+    monkeypatch.setattr(sys, "argv", ["record.py", "--run-id", RUN, "--only", "webhooks", "--no-crawl"])
+    assert record.main() == 1  # reported as left
+    assert fake.deletes == [] and SRV in fake.state
+
+
+@pytest.mark.parametrize("name", [None, 7, "missing"])
+def test_inventory_entry_without_a_name_fails(tmp_path, name):
+    item = {"id": SRV, "ownerId": OWN} | ({} if name == "missing" else {"name": name})
+    fake = FakeRender({})
+    fake.override[("GET", "/services")] = (200, [{"cursor": "c", "service": item}])
+    with pytest.raises(lib.ListError, match="no usable name"):
+        sweep.names_in_use(client(tmp_path, fake), PREFIX)
+    assert sweep.sweep(client(tmp_path / "s", fake), PREFIX) == 1
 
 
 def test_sweep_leaves_ledgered_resource_of_another_owner(tmp_path):
@@ -394,3 +433,33 @@ def test_undeclared_success_status_still_checks_the_body(kind, body, content_typ
     assert errors[0]["message"].startswith("status 200 not declared")
     assert [e["message"] for e in errors[1:]] == body_errors
     assert check.is_documented(STATUS_200, 200, errors) is (not body_errors)
+
+
+# GET /services/{serviceId}/instances doesn't declare 400; Render returns one for cron jobs.
+@pytest.mark.parametrize("kind,body,content_type,body_ok", [
+    ("json", {"id": "x", "message": "cannot list instances for cronjobs"}, "application/json", True),
+    ("empty", None, None, False),
+    ("text", "<html>", "text/html", False),
+    ("json", ["not", "an", "error"], "application/json", False),
+])
+def test_undeclared_error_status_still_checks_the_body(kind, body, content_type, body_ok):
+    ex = {"template": "/services/{serviceId}/instances", "method": "get", "status": 400, "bodyKind": kind,
+          "body": body, "contentType": content_type}
+    errors = PATCHED.judge(ex)
+    assert errors[0]["message"].startswith("status 400 not declared")
+    assert (len(errors) == 1) is body_ok
+    assert check.is_documented({("400", "status")}, 400, errors) is body_ok
+
+
+def _x(status, upstream=(), patched=()):
+    return {"status": status, "upstream": list(upstream), "patched": list(patched)}
+
+
+@pytest.mark.parametrize("exchanges,patches,cls", [
+    ([_x(400)], ["nullable-lists"], "patched, success not seen"),
+    ([_x(400), _x(200)], ["nullable-lists"], "possibly fixed"),
+    ([_x(404)], [], "conforms"),
+    ([_x(200, upstream=[SCHEMA_ERR])], ["nullable-lists"], "patch still needed"),
+])
+def test_possibly_fixed_needs_a_success(exchanges, patches, cls):
+    assert check.classify(exchanges, patches, set(), []) == cls

@@ -13,7 +13,9 @@ Unknown extra keys are allowed (only strict decoders reject them). Each operatio
 - **new drift**: fails the patched spec. Needs a new patch or a client-code note.
 - **patch still needed**: fails upstream, passes patched. Refresh the entry's Live date.
 - **possibly fixed**: passes upstream, and a patch touches the operation's schemas. Render may have
-  fixed it; confirm, then delete the patch.
+  fixed it; confirm, then delete the patch. Needs at least one 2xx call.
+- **patched, success not seen**: as above, but every call failed (a declared 400, 404...), so the
+  patched response was never seen.
 - **conforms**: passes both, and no patch touches it.
 - **not exercised**: the run never called it (crawl.json says why).
 
@@ -269,14 +271,14 @@ class Judge:
             return self._body_errors(ex, f"#/paths/{esc(tmpl)}/{method}/responses/{key}")
         declared = ", ".join(k for k in responses if k != "default")
         errors = [{"section": "E", "path": "", "message": f"status {status} not declared ({declared})"}]
-        # An undeclared success (200 where the spec says 201) is still a success: its body is held
-        # to the declared successes' bodies, the closest one, so a documented status quirk can't
-        # hide an empty, non-JSON or misshapen body. Declared successes with no body impose none.
-        if status.startswith("2"):
-            tried = [self._body_errors(ex, f"#/paths/{esc(tmpl)}/{method}/responses/{k}")
-                     for k in responses if k.startswith("2")]
-            if tried:
-                errors += min(tried, key=len)
+        # An undeclared status is still held to the bodies the spec declares for its class (a 200
+        # where it says 201 to the 201's, a 400 to the other 4xx error bodies, or `default`), the
+        # closest one, so a documented status quirk can't hide an empty, non-JSON or misshapen
+        # body. Declared responses of the class with no body impose none.
+        tried = [self._body_errors(ex, f"#/paths/{esc(tmpl)}/{method}/responses/{k}")
+                 for k in responses if k[0] == status[0] or k == "default"]
+        if tried:
+            errors += min(tried, key=len)
         return errors
 
     def _body_errors(self, ex: dict, resp_ptr: str) -> list[dict]:
@@ -340,6 +342,24 @@ def section_of(e, leaf) -> str:
 
 # ----------------------------------------------------------------------------------------- report
 
+def classify(exchanges: list[dict], patches: list[str], quirk: set[tuple[str, str]], excused: list[str]) -> str:
+    """One operation's class, from its judged exchanges ({"status", "upstream", "patched"})."""
+    up_fail = any(x["upstream"] for x in exchanges)
+    pa_fail = any(x["patched"] for x in exchanges)
+    if all(x["status"] == 403 for x in exchanges):
+        return "refused by the key"
+    if pa_fail:
+        documented = all(is_documented(quirk, x["status"], x["patched"], excused) for x in exchanges if x["patched"])
+        return "documented drift" if documented else "new drift"
+    if up_fail:
+        return "patch still needed"
+    if not patches:
+        return "conforms"
+    # The patches are almost all about success bodies; an operation only ever seen failing (a
+    # declared 400 or 404) says nothing about whether Render fixed them.
+    return "possibly fixed" if any(200 <= x["status"] < 300 for x in exchanges) else "patched, success not seen"
+
+
 def main() -> int:
     run = Path(sys.argv[1]) if len(sys.argv) > 1 else latest_recording()
     exchanges = [json.loads(l) for l in (run / "exchanges.jsonl").read_text().splitlines() if l.strip()]
@@ -372,14 +392,8 @@ def main() -> int:
             if tmpl in d["paths"]:
                 reach |= closure(d, tmpl, method.lower())
         op["patches"] = sorted(s for s, units in touched.items() if units & reach)
-        up_fail = any(x["upstream"] for x in op["exchanges"])
-        pa_fail = any(x["patched"] for x in op["exchanges"])
-        quirk = known.get(f"{method} {norm(tmpl)}", set())
-        excused = BODY_ERRORS.get(f"{method} {norm(tmpl)}", [])
-        documented = all(is_documented(quirk, x["status"], x["patched"], excused) for x in op["exchanges"] if x["patched"])
-        refused = all(x["status"] == 403 for x in op["exchanges"])
-        op["class"] = ("refused by the key" if refused else "documented drift" if pa_fail and documented else "new drift" if pa_fail else "patch still needed" if up_fail
-                       else "possibly fixed" if op["patches"] else "conforms")
+        op["class"] = classify(op["exchanges"], op["patches"], known.get(f"{method} {norm(tmpl)}", set()),
+                               BODY_ERRORS.get(f"{method} {norm(tmpl)}", []))
         if replay.get(key):
             op["python_sdk"] = replay[key]
 
@@ -422,8 +436,8 @@ def render(run: Path, by_op: dict, unexercised: dict, has_replay: bool) -> str:
     out.append("**Refused by the key** means every call got 403, so the response was never seen. The spec "
                "doesn't declare 403 on most operations; that's real, but it's the key's scope, not data drift.")
     out.append("")
-    order = ["new drift", "documented drift", "patch still needed", "possibly fixed", "refused by the key",
-             "conforms"]
+    order = ["new drift", "documented drift", "patch still needed", "possibly fixed", "patched, success not seen",
+             "refused by the key", "conforms"]
     for cls in order:
         ops = {k: v for k, v in sorted(by_op.items()) if v["class"] == cls}
         out += [f"## {cls.capitalize()} ({len(ops)})", ""]
