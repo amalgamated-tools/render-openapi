@@ -1,0 +1,281 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["httpx>=0.27"]
+# ///
+"""Record real exchanges with Render's API for check.py and replay_python.py to judge.
+
+    uv run conformance/record.py [--reads-only] [--read-owner tea-...] [--samples 3] [--only static_site]
+
+1. Checks that RENDER_CONFORMANCE_OWNER is a workspace with "conformance" in its name; writes are
+   refused otherwise (see lib.check_write for the rest of the guards).
+2. Runs the write scenarios in conformance/scenarios/, each of which cleans up after itself.
+3. Crawls every GET in openapi.json: operations without path parameters first, then any operation
+   whose path parameters the earlier responses supplied, up to --samples IDs each.
+4. Sweeps: deletes anything in the ledger, then anything named conformance-* in the conformance
+   workspace. Exits non-zero if anything is left.
+
+Output goes to conformance/out/<run-id>/: exchanges.jsonl, ledger.jsonl, crawl.json.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import sys
+import traceback
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from lib import OUT, Client, GuardError, make_client, now_iso, unwrap, verify_owner  # noqa: E402
+from scenarios import ORDER  # noqa: E402
+import sweep  # noqa: E402
+
+# list operationId -> (binding name, how to get it from an unwrapped list item).
+# A binding name is usually the path parameter it fills; see binding_name() for the exceptions.
+LIST_SOURCES: dict[str, tuple[str, str]] = {
+    "list-services": ("serviceId", "id"),
+    "list-deploys": ("deployId", "id"),
+    "get-env-vars-for-service": ("envVarKey", "key"),
+    "list-secret-files-for-service": ("secretFileKey", "name"),
+    "list-events": ("eventId", "id"),
+    "list-custom-domains": ("customDomainNameOrID", "id"),
+    "list-job": ("jobId", "id"),
+    "list-owners": ("ownerId", "id"),
+    "list-blueprints": ("blueprintId", "id"),
+    "list-disks": ("diskId", "id"),
+    "list-snapshots": ("snapshotId", "id"),
+    "list-dedicated-ips": ("dedicatedIpId", "id"),
+    "list-registry-credentials": ("registryCredentialId", "id"),
+    "list-key-value": ("redisId", "id"),
+    "list-redis": ("redisId", "id"),
+    "list-postgres": ("postgresId", "id"),
+    "list-postgres-users": ("username", "username"),
+    "list-projects": ("projectId", "id"),
+    "list-environments": ("environmentId", "id"),
+    "list-env-groups": ("envGroupId", "id"),
+    "list-maintenance": ("maintenanceRunID", "id"),
+    "list-build-sources": ("buildSourceId", "id"),
+    "list-builds-in-build-source": ("buildId", "id"),
+    "get-env-vars-for-build-source": ("envVarKey", "key"),
+    "list-secret-files-for-build-source": ("secretFileKey", "name"),
+    "list-webhooks": ("webhookId", "id"),
+    "list-resource-log-streams": ("resourceId", "resourceId"),
+    "listWorkflows": ("workflowId", "id"),
+    "listWorkflowVersions": ("workflowVersionId", "id"),
+    "listTasks": ("taskId", "id"),
+    "listTaskRuns": ("taskRunId", "id"),
+    "listFlows": ("flowId", "id"),
+    "listFlowRuns": ("flowRunId", "id"),
+    "listFlowRunSteps": ("stepSeq", "seq"),
+    "list-sandboxes": ("sandboxId", "id"),
+    "list-sandbox-groups": ("sandboxGroupId", "id"),
+    "list-sandbox-executions": ("execId", "id"),
+    "list-sandbox-group-credentials": ("credentialId", "id"),
+    "list-sandbox-builds": ("buildId", "id"),
+    "list-sandbox-snapshots": ("snapshotId", "id"),
+}
+
+# Streaming endpoints (WebSocket, server-sent events): a plain GET would hang or mean nothing.
+SKIP = {"subscribe-logs", "streamTaskRunsEvents"}
+
+# Metrics endpoints that take a datastore rather than a service as `resource`.
+DATASTORE_METRICS = ("postgres", "replication", "active-connections")
+
+
+def binding_name(tmpl: str, param: str) -> str:
+    # Env var keys and secret file names share the path parameter name but not their values.
+    if param == "envVarKey" and "/secret-files/" in tmpl:
+        return "secretFileKey"
+    return param
+
+
+class Crawl:
+    def __init__(self, c: Client, owners: list[str], samples: int):
+        self.c, self.owners, self.samples = c, owners, samples
+        self.pool: list[dict] = [{"ownerId": o} for o in owners]
+        self.status: dict[str, str] = {}
+
+    def allowed(self, item) -> bool:
+        if not isinstance(item, dict):
+            return False
+        owner = item.get("ownerId") or item.get("workspaceId") or (item.get("owner") or {}).get("id")
+        return owner is None or owner in self.owners
+
+    def harvest(self, op_id: str, binding: dict, body) -> None:
+        if op_id == "retrieve-env-group" and isinstance(body, dict):
+            for v in body.get("envVars") or []:
+                self.pool.append(dict(binding, envVarKey=v.get("key")))
+            for f in body.get("secretFiles") or []:
+                self.pool.append(dict(binding, secretFileKey=f.get("name")))
+        src = LIST_SOURCES.get(op_id)
+        if not src:
+            return
+        items = body.get("steps") if isinstance(body, dict) and op_id == "listFlowRunSteps" else body
+        if not isinstance(items, list):
+            return
+        name, key = src
+        for raw in items:
+            item = unwrap(raw)
+            if not self.allowed(item) or item.get(key) in (None, ""):
+                continue
+            if op_id == "list-owners" and item[key] not in self.owners:
+                continue
+            b = dict(binding, **{name: str(item[key])})
+            if op_id == "list-services" and item.get("type") == "cron_job":
+                b["cronJobId"] = item[key]
+            if op_id == "listFlowRunSteps":
+                b["attempt"] = "1"
+            self.pool.append(b)
+
+    def candidates(self, tmpl: str, path_params: list[str]) -> list[dict]:
+        need = [binding_name(tmpl, p) for p in path_params]
+        seen, out = set(), []
+        for b in self.pool:
+            if all(n in b for n in need):
+                proj = tuple(b[n] for n in need)
+                if proj not in seen:
+                    seen.add(proj)
+                    out.append({p: b[binding_name(tmpl, p)] for p in path_params} | {"_binding": b})
+        return out[: self.samples]
+
+    def ids_of(self, name: str) -> list[str]:
+        return list(dict.fromkeys(b[name] for b in self.pool if name in b))[: self.samples]
+
+    def query_sets(self, op_id: str, tmpl: str, params: list[dict]) -> list[dict] | str:
+        """Query parameter sets to try, or the reason the operation can't be called."""
+        q: dict = {}
+        variants: list[dict] = [{}]
+        for p in (p for p in params if p["in"] == "query"):
+            n, schema, req = p["name"], self.c.spec.deref(p.get("schema", {})), p.get("required", False)
+            is_array = schema.get("type") == "array"
+            if n == "ownerId":
+                q[n] = self.owners if is_array else self.owners[0]
+            elif n in ("startTime", "endTime"):
+                q[n] = now_iso(-3600) if n == "startTime" else now_iso()
+            elif n == "limit":
+                q[n] = 20
+            elif n == "projectId" and req:
+                ids = self.ids_of("projectId")
+                if not ids:
+                    return "no project to list environments of"
+                variants = [{"projectId": i} for i in ids]
+            elif n in ("resource", "service") and tmpl.startswith("/metrics"):
+                if n == "service" and any(x["name"] == "resource" for x in params):
+                    continue
+                if "task-runs" in tmpl:
+                    ids = self.ids_of("workflowId")
+                elif any(k in tmpl for k in DATASTORE_METRICS):
+                    ids = self.ids_of("postgresId") + self.ids_of("redisId")
+                else:
+                    ids = self.ids_of("serviceId")
+                if not ids:
+                    return "no resource of the kind this metric measures"
+                variants = [{n: i} for i in ids]
+            elif n == "aggregationMethod" and "task-runs" in tmpl:
+                q[n] = "SUM"
+            elif n == "taskRunIds":
+                return "streaming"
+            elif req:
+                enum = schema.get("enum") or self.c.spec.deref(schema.get("items", {})).get("enum")
+                if not enum:
+                    return f"no value for required parameter {n}"
+                q[n] = [enum[0]] if is_array else enum[0]
+        return [q | v for v in variants]
+
+    def run(self) -> None:
+        gets = [(t, op) for (m, t), op in self.c.spec.ops.items() if m == "get"]
+        pending = {op["operationId"]: (t, op) for t, op in gets if op["operationId"] not in SKIP}
+        for op_id in SKIP:
+            self.status[op_id] = "skipped: streaming"
+        progress = True
+        while pending and progress:
+            progress = False
+            for op_id, (tmpl, op) in list(pending.items()):
+                params = self.c.spec.parameters("get", tmpl)
+                path_params = [p["name"] for p in params if p["in"] == "path"]
+                cands = self.candidates(tmpl, path_params) if path_params else [{"_binding": {}}]
+                if not cands:
+                    continue
+                del pending[op_id]
+                progress = True
+                qsets = self.query_sets(op_id, tmpl, params)
+                if isinstance(qsets, str):
+                    self.status[op_id] = f"not exercised: {qsets}"
+                    continue
+                codes = []
+                for cand in cands:
+                    binding = cand.pop("_binding")
+                    path = tmpl
+                    for k, v in cand.items():
+                        path = path.replace("{" + k + "}", str(v))
+                    for q in qsets[: self.samples]:
+                        try:
+                            resp = self.c.request("get", path, params=q)
+                        except GuardError as e:
+                            codes.append(f"guard: {e}")
+                            continue
+                        codes.append(resp.status_code)
+                        if resp.status_code == 200 and resp.content:
+                            try:
+                                self.harvest(op_id, binding | cand, resp.json())
+                            except ValueError:
+                                pass
+                self.status[op_id] = f"called: {codes}"
+                print(f"  {op_id}: {codes}")
+        for op_id in pending:
+            self.status[op_id] = "not exercised: no IDs for its path parameters"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--reads-only", action="store_true", help="skip the write scenarios")
+    ap.add_argument("--read-owner", action="append", default=[], help="also crawl this workspace (reads only)")
+    ap.add_argument("--samples", type=int, default=3, help="IDs to try per operation (default 3)")
+    ap.add_argument("--only", action="append", help="run only these scenarios")
+    ap.add_argument("--no-crawl", action="store_true")
+    args = ap.parse_args()
+
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    run_dir = OUT / run_id
+    c = make_client(run_dir)
+    print(f"run {run_id} -> {run_dir}")
+
+    if not args.reads_only:
+        verify_owner(c)
+        c.writes_allowed = True
+
+    failed = []
+    try:
+        if not args.reads_only:
+            for mod_name in args.only or ORDER:
+                print(f"== scenario {mod_name}")
+                c.scenario = mod_name
+                try:
+                    importlib.import_module(f"scenarios.{mod_name}").run(c, run_id)
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
+                    failed.append(mod_name)
+            c.scenario = None
+        c.writes_allowed = False  # the crawl never writes
+        if not args.no_crawl:
+            print("== crawl")
+            crawl = Crawl(c, [c.owner] + args.read_owner, args.samples)
+            crawl.run()
+            (run_dir / "crawl.json").write_text(json.dumps(crawl.status, indent=2, sort_keys=True))
+    finally:
+        left = 0
+        if not args.reads_only:
+            print("== sweep")
+            c.writes_allowed = True
+            left = sweep.sweep(c)
+    if failed:
+        print(f"scenarios that raised: {', '.join(failed)}")
+    print(f"done: {run_dir}")
+    return 1 if left else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

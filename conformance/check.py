@@ -1,0 +1,314 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["openapi-schema-validator>=0.6", "jsonschema>=4.20"]
+# ///
+"""Judge a recorded run against Render's spec (upstream.json) and the patched one (openapi.json).
+
+    uv run conformance/check.py [conformance/out/<run-id>]    # default: the latest run
+
+For each recorded exchange: is its status declared, and does its body match the declared schema?
+Unknown extra keys are allowed (only strict decoders reject them). Each operation then lands in one of:
+
+- **new drift**: fails the patched spec. Needs a new patch or a client-code note.
+- **patch still needed**: fails upstream, passes patched. Refresh the entry's Live date.
+- **possibly fixed**: passes upstream, and a patch touches the operation's schemas. Render may have
+  fixed it; confirm, then delete the patch.
+- **conforms**: passes both, and no patch touches it.
+- **not exercised**: the run never called it (crawl.json says why).
+
+Which patches touch an operation is computed, not maintained: the patch scripts are applied to
+upstream.json one at a time in Scripts/patch.sh's order, and each one's diff is mapped to the
+schemas and operations it changed.
+
+The section letters (A–I) follow docs/api-accommodations.md and are a guess from the error kind.
+
+Writes <run>/check.json and <run>/report.md. If replay_python.py has run, the report includes the
+official Python SDK's result per operation.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections import defaultdict
+from pathlib import Path
+
+from jsonschema.exceptions import best_match
+from openapi_schema_validator import OAS30Validator
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "conformance" / "out"
+SECTIONS = {
+    "A": "Required fields that come back null or missing",
+    "B": "Enum values the API sends but the spec doesn't list",
+    "D": "Wrong response shapes",
+    "E": "Wrong status codes",
+    "G": "Unions without a discriminator",
+    "?": "Other",
+}
+
+
+# ----------------------------------------------------------------------------------- patch tracing
+
+# Structural rewrites that touch every operation without changing what any response may contain.
+STRUCTURAL = {"flatten-path-refs.py"}
+
+
+def patch_scripts() -> list[str]:
+    return re.findall(r'python3 "\$DIR/([\w-]+\.py)"', (ROOT / "Scripts" / "patch.sh").read_text())
+
+
+def _units(a, b, ptr=()) -> set[tuple]:
+    """The schemas and operations that differ between two versions of the spec."""
+    if a == b:
+        return set()
+    if len(ptr) >= 3 and ptr[0] == "components":
+        return {("schema", ptr[2])} if ptr[1] == "schemas" else {(ptr[1], ptr[2])}
+    if len(ptr) >= 3 and ptr[0] == "paths":
+        return {("op", ptr[1], ptr[2])}
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = set()
+        for k in set(a) | set(b):
+            out |= _units(a.get(k), b.get(k), ptr + (k,))
+        return out
+    return {("op", ptr[1], "*")} if len(ptr) == 2 and ptr[0] == "paths" else {("root",) + ptr}
+
+
+def trace_patches() -> tuple[dict[str, set[tuple]], list[dict]]:
+    """Apply each patch in order to a copy of upstream.json; return what each touched, and the
+    intermediate documents (for computing each operation's schema closure)."""
+    touched: dict[str, set[tuple]] = {}
+    docs = []
+    with tempfile.TemporaryDirectory() as tmp:
+        spec = Path(tmp) / "spec.json"
+        spec.write_text(json.dumps(json.loads((ROOT / "upstream.json").read_text()), indent=2))
+        prev = json.loads(spec.read_text())
+        docs.append(prev)
+        for script in patch_scripts():
+            r = subprocess.run([sys.executable, str(ROOT / "Scripts" / script), str(spec)],
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                print(f"warning: {script} failed in isolation: {r.stderr.strip()[:200]}", file=sys.stderr)
+                continue
+            cur = json.loads(spec.read_text())
+            if script not in STRUCTURAL:
+                touched[script] = _units(prev, cur)
+            prev = cur
+            docs.append(cur)
+    return touched, docs
+
+
+def closure(doc: dict, tmpl: str, method: str) -> set[tuple]:
+    """The operation itself plus every component its definition reaches through $ref."""
+    out = {("op", tmpl, method), ("op", tmpl, "*")}
+    stack = [doc["paths"].get(tmpl, {})]
+    seen = set()
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/components/") and ref not in seen:
+                seen.add(ref)
+                _, _, kind, name = ref.split("/")[:4]
+                out.add(("schema", name) if kind == "schemas" else (kind, name))
+                target = doc["components"].get(kind, {}).get(name)
+                if target is not None:
+                    stack.append(target)
+            stack.extend(v for k, v in node.items() if k != "$ref")
+        elif isinstance(node, list):
+            stack.extend(node)
+    return out
+
+
+def documented_ops() -> set[str]:
+    """Operations whose row in docs/api-accommodations.md is fixed by **Client code**, as
+    `METHOD /path` with parameter names dropped. The patched spec still fails on these by design, so
+    they're listed apart from new drift. A row fixed by a patch doesn't count: failing the patched
+    spec there is new."""
+    doc = (ROOT / "docs" / "api-accommodations.md").read_text()
+    found = re.findall(r"^\|\s*`(GET|PUT|POST|PATCH|DELETE) (/[^`\s]+)[^\n]*\*\*Client code\*\*", doc, re.M)
+    return {f"{m} {norm(p)}" for m, p in found}
+
+
+def norm(tmpl: str) -> str:
+    return re.sub(r"\{[^}]+\}", "{}", tmpl)
+
+
+# ------------------------------------------------------------------------------------- validation
+
+class Judge:
+    def __init__(self, doc: dict):
+        self.doc = doc
+        self._validators: dict[str, OAS30Validator] = {}
+
+    def _validator(self, pointer: str) -> OAS30Validator:
+        if pointer not in self._validators:
+            self._validators[pointer] = OAS30Validator(dict(self.doc, **{"$ref": pointer}))
+        return self._validators[pointer]
+
+    def judge(self, ex: dict) -> list[dict]:
+        tmpl, method, status = ex["template"], ex["method"], str(ex["status"])
+        op = self.doc["paths"].get(tmpl, {}).get(method)
+        if op is None:
+            return [{"section": "?", "path": "", "message": f"{method.upper()} {tmpl} is not in this spec"}]
+        responses = op.get("responses", {})
+        key = status if status in responses else (status[0] + "XX" if status[0] + "XX" in responses else None)
+        if key is None:
+            declared = ", ".join(k for k in responses if k != "default")
+            return [{"section": "E", "path": "", "message": f"status {status} not declared ({declared})"}]
+        content = (self.doc_resolve(responses[key]).get("content") or {}).get("application/json")
+        if not content or "schema" not in content:
+            return []
+        if ex["bodyKind"] == "empty":
+            return [{"section": "D", "path": "", "message": "empty body where the spec declares one"}]
+        if ex["bodyKind"] != "json":
+            return [{"section": "D", "path": "", "message": f"non-JSON body ({ex.get('contentType')})"}]
+        esc = lambda s: s.replace("~", "~0").replace("/", "~1")
+        pointer = f"#/paths/{esc(tmpl)}/{method}/responses/{key}/content/application~1json/schema"
+        errors = []
+        for e in self._validator(pointer).iter_errors(ex["body"]):
+            leaf = best_match(e.context) if e.context else e
+            errors.append({
+                "section": section_of(e, leaf),
+                "path": "/" + "/".join(str(p) for p in e.absolute_path),
+                "message": re.sub(r"\s+", " ", leaf.message)[:300],
+            })
+        return errors
+
+    def doc_resolve(self, obj):
+        while isinstance(obj, dict) and "$ref" in obj:
+            node = self.doc
+            for part in obj["$ref"].lstrip("#/").split("/"):
+                node = node[part.replace("~1", "/").replace("~0", "~")]
+            obj = node
+        return obj
+
+
+def section_of(e, leaf) -> str:
+    if e.validator in ("oneOf", "anyOf") and leaf is not e and leaf.validator in ("oneOf", "anyOf"):
+        return "G"
+    v = leaf.validator
+    if v == "required" or (v == "type" and leaf.instance is None):
+        return "A"
+    if v == "enum":
+        return "B"
+    if v == "type" and len(e.absolute_path) == 0:
+        return "D"
+    if e.validator in ("oneOf", "anyOf"):
+        return "G"
+    return "?"
+
+
+# ----------------------------------------------------------------------------------------- report
+
+def latest_run() -> Path:
+    runs = sorted(p for p in OUT.iterdir() if (p / "exchanges.jsonl").exists())
+    if not runs:
+        sys.exit("no recorded runs under conformance/out/")
+    return runs[-1]
+
+
+def main() -> int:
+    run = Path(sys.argv[1]) if len(sys.argv) > 1 else latest_run()
+    exchanges = [json.loads(l) for l in (run / "exchanges.jsonl").read_text().splitlines() if l.strip()]
+    exchanges = [e for e in exchanges if e.get("template")]
+    upstream = json.loads((ROOT / "upstream.json").read_text())
+    patched = json.loads((ROOT / "openapi.json").read_text())
+    judges = {"upstream": Judge(upstream), "patched": Judge(patched)}
+
+    touched, docs = trace_patches()
+    known = documented_ops()
+    replay = {}
+    if (run / "replay_python.json").exists():
+        replay = json.loads((run / "replay_python.json").read_text())
+
+    by_op: dict[str, dict] = defaultdict(lambda: {"exchanges": []})
+    for ex in exchanges:
+        key = f"{ex['method'].upper()} {ex['template']}"
+        rec = {"status": ex["status"], "path": ex["path"], "scenario": ex.get("scenario")}
+        for name, j in judges.items():
+            rec[name] = j.judge(ex)
+        by_op[key]["operationId"] = ex.get("operationId")
+        by_op[key]["exchanges"].append(rec)
+
+    for key, op in by_op.items():
+        method, tmpl = key.split(" ", 1)
+        reach = set()
+        for d in docs:
+            if tmpl in d["paths"]:
+                reach |= closure(d, tmpl, method.lower())
+        op["patches"] = sorted(s for s, units in touched.items() if units & reach)
+        up_fail = any(x["upstream"] for x in op["exchanges"])
+        pa_fail = any(x["patched"] for x in op["exchanges"])
+        documented = f"{method} {norm(tmpl)}" in known
+        op["class"] = ("documented drift" if pa_fail and documented else "new drift" if pa_fail else "patch still needed" if up_fail
+                       else "possibly fixed" if op["patches"] else "conforms")
+        if replay.get(key):
+            op["python_sdk"] = replay[key]
+
+    crawl = json.loads((run / "crawl.json").read_text()) if (run / "crawl.json").exists() else {}
+    unexercised = {}
+    for (tmpl, item) in patched["paths"].items():
+        for m, o in item.items():
+            if isinstance(o, dict) and "operationId" in o and f"{m.upper()} {tmpl}" not in by_op:
+                unexercised[f"{m.upper()} {tmpl}"] = crawl.get(o["operationId"], "no scenario calls it" if m != "get" else "not reached")
+
+    (run / "check.json").write_text(json.dumps({"operations": by_op, "unexercised": unexercised}, indent=2))
+    report = render(run, by_op, unexercised, bool(replay))
+    (run / "report.md").write_text(report)
+    counts = defaultdict(int)
+    for op in by_op.values():
+        counts[op["class"]] += 1
+    print(", ".join(f"{v} {k}" for k, v in sorted(counts.items())) + f", {len(unexercised)} not exercised")
+    print(f"report: {run / 'report.md'}")
+    return 1 if counts["new drift"] else 0
+
+
+def _errors_md(errs: list[dict], limit=6) -> list[str]:
+    seen, lines = set(), []
+    for e in errs:
+        # One message per location: the validator often reports a null twice (nullable, then type).
+        k = (e["section"], re.sub(r"/\d+", "/*", e["path"]))
+        if k in seen:
+            continue
+        seen.add(k)
+        lines.append(f"  - [{e['section']}] `{k[1] or '/'}`: {e['message']}")
+    more = len(seen) - limit
+    return lines[:limit] + ([f"  - … and {more} more"] if more > 0 else [])
+
+
+def render(run: Path, by_op: dict, unexercised: dict, has_replay: bool) -> str:
+    out = [f"# Conformance report: {run.name}", ""]
+    out.append("Sections in brackets follow `docs/api-accommodations.md` and are inferred from the error kind.")
+    if has_replay:
+        out.append("**Python SDK** is whether render-oss/sdk's generated `_parse_response` accepted the recorded response.")
+    out.append("")
+    order = ["new drift", "documented drift", "patch still needed", "possibly fixed", "conforms"]
+    for cls in order:
+        ops = {k: v for k, v in sorted(by_op.items()) if v["class"] == cls}
+        out += [f"## {cls.capitalize()} ({len(ops)})", ""]
+        for key, op in ops.items():
+            statuses = sorted({str(x["status"]) for x in op["exchanges"]})
+            line = f"- `{key}` ({op['operationId']}; {len(op['exchanges'])} calls; {', '.join(statuses)})"
+            if op["patches"] and cls != "conforms":
+                line += f" — patches: {', '.join(op['patches'])}"
+            if has_replay and op.get("python_sdk"):
+                line += f" — Python SDK: {op['python_sdk']}"
+            out.append(line)
+            if cls in ("new drift", "documented drift"):
+                out += _errors_md([e for x in op["exchanges"] for e in x["patched"]])
+            elif cls == "patch still needed":
+                out += _errors_md([e for x in op["exchanges"] for e in x["upstream"]], limit=3)
+        out.append("")
+    out += [f"## Not exercised ({len(unexercised)})", ""]
+    for k, why in sorted(unexercised.items()):
+        out.append(f"- `{k}`: {why}")
+    return "\n".join(out) + "\n"
+
+
+if __name__ == "__main__":
+    sys.exit(main())

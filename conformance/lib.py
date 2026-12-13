@@ -1,0 +1,276 @@
+"""Shared pieces of the conformance harness: the spec index, the recording HTTP client, the ledger
+of created resources, and the guards that keep writes inside the conformance workspace.
+
+Imported by record.py, sweep.py and the scenarios. It has no dependencies beyond httpx, which every
+script that imports it declares.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "conformance" / "out"
+DEFAULT_BASE_URL = "https://api.render.com/v1"
+
+# Every name the harness creates starts with this, so the sweep can find leftovers from crashed runs.
+NAME_PREFIX = "conformance-"
+
+# Recorded bodies keep their shape (the checker needs it) but lose these string values. Exchanges are
+# never committed, but a --read-owner run reads a real workspace's env vars and connection strings.
+SECRET_KEYS = {
+    "value", "content", "password", "authToken", "token", "secret",
+    "connectionString", "internalConnectionString", "externalConnectionString", "psqlCommand",
+    "redisCLICommand", "cliCommand",
+}
+
+# Render resource IDs: a short type prefix, a dash, then a long lowercase id.
+ID_RE = re.compile(r"^[a-z]{2,6}-[a-z0-9]{12,}$")
+
+
+def die(msg: str) -> None:
+    print(f"!!! {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def now_iso(offset_seconds: int = 0) -> str:
+    t = datetime.now(timezone.utc).timestamp() + offset_seconds
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def unwrap(item: Any) -> Any:
+    """`{"cursor": "...", "service": {...}}` -> the inner object; anything else unchanged."""
+    if isinstance(item, dict) and "cursor" in item:
+        rest = [v for k, v in item.items() if k != "cursor"]
+        if len(rest) == 1:
+            return rest[0]
+    return item
+
+
+def redact(v: Any) -> Any:
+    if isinstance(v, dict):
+        return {k: ("<redacted>" if k in SECRET_KEYS and isinstance(x, str) else redact(x)) for k, x in v.items()}
+    if isinstance(v, list):
+        return [redact(x) for x in v]
+    return v
+
+
+# ---------------------------------------------------------------------------------------------- spec
+
+class Spec:
+    """Operation lookup over an OpenAPI document: template matching and resolved parameters."""
+
+    def __init__(self, path: Path):
+        self.doc = json.loads(path.read_text())
+        self.ops: dict[tuple[str, str], dict] = {}
+        self._matchers: list[tuple[re.Pattern, str]] = []
+        for tmpl, item in self.doc["paths"].items():
+            for method, op in item.items():
+                if method in ("get", "put", "post", "patch", "delete"):
+                    self.ops[(method, tmpl)] = op
+            rx = "^" + re.sub(r"\\\{[^}]+\\\}", "[^/]+", re.escape(tmpl)) + "$"
+            self._matchers.append((re.compile(rx), tmpl))
+        # Literal segments beat parameters: /services/{id}/env-vars vs /services/{id}/{x}.
+        self._matchers.sort(key=lambda m: m[1].count("{"))
+
+    def deref(self, obj: dict) -> dict:
+        while isinstance(obj, dict) and "$ref" in obj:
+            node: Any = self.doc
+            for part in obj["$ref"].lstrip("#/").split("/"):
+                node = node[part.replace("~1", "/").replace("~0", "~")]
+            obj = node
+        return obj
+
+    def template(self, method: str, path: str) -> str | None:
+        for rx, tmpl in self._matchers:
+            if rx.match(path) and (method, tmpl) in self.ops:
+                return tmpl
+        return None
+
+    def operation_id(self, method: str, tmpl: str | None) -> str | None:
+        op = self.ops.get((method, tmpl)) if tmpl else None
+        return op.get("operationId") if op else None
+
+    def parameters(self, method: str, tmpl: str) -> list[dict]:
+        merged: dict[tuple[str, str], dict] = {}
+        for p in self.doc["paths"][tmpl].get("parameters", []) + self.ops[(method, tmpl)].get("parameters", []):
+            p = self.deref(p)
+            merged[(p["in"], p["name"])] = p
+        return list(merged.values())
+
+
+# -------------------------------------------------------------------------------------------- ledger
+
+class Ledger:
+    """Every resource this run created, persisted as it happens so sweep.py can finish a crashed run."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.entries: list[dict] = []
+        if path.exists():
+            self.entries = [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
+
+    @property
+    def ids(self) -> set[str]:
+        return {e["id"] for e in self.entries}
+
+    def add(self, id: str, kind: str, delete: str | None = None, name: str | None = None) -> None:
+        e = {"id": id, "kind": kind, "delete": delete, "name": name, "at": now_iso()}
+        self.entries.append(e)
+        with self.path.open("a") as f:
+            f.write(json.dumps(e) + "\n")
+
+
+# -------------------------------------------------------------------------------------------- guards
+
+class GuardError(Exception):
+    pass
+
+
+FREE_ONLY = {"/postgres": "plan", "/key-value": "plan"}
+
+
+def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger) -> None:
+    """Refuse any write that could touch something other than this run's own free resources."""
+    segs = [s for s in path.split("/") if s]
+    foreign = [s for s in segs if ID_RE.match(s) and s not in ledger.ids]
+    if foreign:
+        raise GuardError(f"{method.upper()} {path}: {', '.join(foreign)} was not created by this run")
+    if isinstance(body, dict):
+        if "ownerId" in body and body["ownerId"] != owner:
+            raise GuardError(f"{method.upper()} {path}: ownerId {body['ownerId']} is not the conformance owner")
+        if method == "post" and len(segs) == 1 and "ownerId" not in body and segs[0] not in ("environments",):
+            raise GuardError(f"POST {path}: create body has no ownerId")
+        for k in ("projectId", "environmentId"):
+            if k in body and body[k] not in ledger.ids:
+                raise GuardError(f"{method.upper()} {path}: {k} {body[k]} was not created by this run")
+        plan = body.get("plan")
+        if plan is None and isinstance(body.get("serviceDetails"), dict):
+            plan = body["serviceDetails"].get("plan")
+        if plan is not None and plan != "free":
+            raise GuardError(f"{method.upper()} {path}: plan {plan!r} is not free")
+        if method == "post" and segs == ["services"] and body.get("type") != "static_site" and plan != "free":
+            raise GuardError("POST /services: only static sites or plan 'free' are allowed")
+        if method == "post" and f"/{segs[0]}" in FREE_ONLY and len(segs) == 1 and plan != "free":
+            raise GuardError(f"POST {path}: plan must be 'free'")
+
+
+# -------------------------------------------------------------------------------------------- client
+
+@dataclass
+class Client:
+    api_key: str
+    owner: str
+    run_dir: Path
+    spec: Spec
+    ledger: Ledger
+    base_url: str = DEFAULT_BASE_URL
+    scenario: str | None = None
+    writes_allowed: bool = False
+    _http: httpx.Client = field(init=False)
+
+    def __post_init__(self):
+        self._http = httpx.Client(
+            base_url=self.base_url,
+            headers={"Authorization": f"Bearer {self.api_key}", "Accept": "application/json",
+                     "User-Agent": "render-openapi-conformance"},
+            timeout=60,
+        )
+        self._exchanges = (self.run_dir / "exchanges.jsonl").open("a")
+
+    def request(self, method: str, path: str, *, params: dict | None = None, json_body: Any = None,
+                record: bool = True) -> httpx.Response:
+        method = method.lower()
+        if method != "get":
+            if not self.writes_allowed:
+                raise GuardError(f"{method.upper()} {path}: writes are off (owner check failed or --reads-only)")
+            check_write(method, path, json_body, self.owner, self.ledger)
+        for attempt in range(6):
+            resp = self._http.request(method.upper(), path, params=params,
+                                      json=json_body if json_body is not None else None)
+            if resp.status_code == 429:
+                wait = float(resp.headers.get("Retry-After") or resp.headers.get("Ratelimit-Reset") or 2 ** attempt)
+                print(f"    429; waiting {wait:.0f}s", file=sys.stderr)
+                time.sleep(min(wait, 120))
+                continue
+            break
+        remaining = resp.headers.get("Ratelimit-Remaining")
+        if remaining is not None and remaining.isdigit() and int(remaining) <= 2:
+            time.sleep(min(float(resp.headers.get("Ratelimit-Reset", "5") or 5), 120))
+        if record:
+            self._record(method, path, params, json_body, resp)
+        return resp
+
+    def _record(self, method, path, params, body, resp):
+        tmpl = self.spec.template(method, path)
+        if not resp.content:
+            rbody, kind = None, "empty"
+        else:
+            try:
+                rbody, kind = resp.json(), "json"
+            except ValueError:
+                rbody, kind = resp.text[:2000], "text"
+        ex = {
+            "at": now_iso(), "scenario": self.scenario,
+            "operationId": self.spec.operation_id(method, tmpl), "method": method, "template": tmpl,
+            "path": path, "query": params, "requestBody": redact(body),
+            "status": resp.status_code, "contentType": resp.headers.get("content-type"),
+            "bodyKind": kind, "body": redact(rbody),
+        }
+        self._exchanges.write(json.dumps(ex) + "\n")
+        self._exchanges.flush()
+
+    # Convenience wrappers that fail loudly: scenarios want the body, not a status to check.
+    def ok(self, method: str, path: str, **kw) -> Any:
+        resp = self.request(method, path, **kw)
+        if resp.status_code >= 300:
+            raise RuntimeError(f"{method.upper()} {path} -> {resp.status_code}: {resp.text[:300]}")
+        return resp.json() if resp.content else None
+
+    def list_all(self, path: str, params: dict | None = None, limit: int = 100, max_pages: int = 20) -> list:
+        """Follow cursors; returns unwrapped items. Not recorded beyond the first page."""
+        items, cursor = [], None
+        for page in range(max_pages):
+            q = dict(params or {}, limit=limit)
+            if cursor:
+                q["cursor"] = cursor
+            resp = self.request("get", path, params=q, record=page == 0)
+            if resp.status_code != 200:
+                break
+            body = resp.json()
+            if not isinstance(body, list) or not body:
+                break
+            items += [unwrap(x) for x in body]
+            cursor = body[-1].get("cursor") if isinstance(body[-1], dict) else None
+            if not cursor or len(body) < limit:
+                break
+        return items
+
+
+def verify_owner(client: Client) -> dict:
+    """The write guard: the owner must be visible to this key and have 'conformance' in its name."""
+    owners = client.list_all("/owners")
+    match = [o for o in owners if isinstance(o, dict) and o.get("id") == client.owner]
+    if not match:
+        die(f"RENDER_CONFORMANCE_OWNER={client.owner} is not among this key's workspaces")
+    if "conformance" not in match[0].get("name", "").lower():
+        die(f"workspace {client.owner} is named {match[0].get('name')!r}; writes need 'conformance' in the name")
+    return match[0]
+
+
+def make_client(run_dir: Path, spec_path: Path = ROOT / "openapi.json") -> Client:
+    key = os.environ.get("RENDER_API_KEY") or die("set RENDER_API_KEY")
+    owner = os.environ.get("RENDER_CONFORMANCE_OWNER") or die("set RENDER_CONFORMANCE_OWNER (tea-...)")
+    run_dir.mkdir(parents=True, exist_ok=True)
+    return Client(api_key=key, owner=owner, run_dir=run_dir, spec=Spec(spec_path),
+                  ledger=Ledger(run_dir / "ledger.jsonl"),
+                  base_url=os.environ.get("RENDER_API_BASE_URL", DEFAULT_BASE_URL))

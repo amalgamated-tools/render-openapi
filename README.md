@@ -25,6 +25,7 @@ gets the same fixes. It's the shared input for:
 | `Scripts/patch.sh` | Applies the patches, in order, to a spec file. |
 | `Scripts/update.sh` | Downloads the live spec into `upstream.json` and rebuilds `openapi.json`. |
 | `Scripts/check.sh` | Confirms `openapi.json` is exactly what the patches produce, and that they're idempotent. |
+| `conformance/` | Calls the live API and reports which patches are still needed, what's drifted, and what breaks the official SDK. See its README. |
 
 ## Using it
 

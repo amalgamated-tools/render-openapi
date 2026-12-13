@@ -1,0 +1,101 @@
+# Conformance harness
+
+Calls Render's live API, records what it sends, and checks each response against Render's published
+spec (`upstream.json`), the patched spec (`openapi.json`), and the official Python SDK's generated
+decoders. It answers three questions:
+
+- Is each patch in `Scripts/` still needed, or has Render fixed what it works around?
+- Does the API differ from the spec anywhere the accommodations doc doesn't know about yet?
+- Which of these break the official SDK (render-oss/sdk)?
+
+Nothing it records is committed. Output goes to `conformance/out/<run-id>/`, which is ignored.
+
+## Running it
+
+Setup, once:
+
+1. Create a workspace with `conformance` in its name. The harness refuses to write anywhere else.
+2. Create an API key. Use one scoped to that workspace if you can: a classic key reaches every
+   workspace you belong to, so the guards below assume the worst.
+3. `export RENDER_API_KEY=rnd_… RENDER_CONFORMANCE_OWNER=tea-…`
+
+Then:
+
+```sh
+uv run conformance/record.py                 # write scenarios, read crawl, sweep (~15 min, mostly Postgres)
+uv run --with ../../render/sdk/python conformance/replay_python.py   # optional: the official SDK's decoders
+uv run conformance/check.py                  # writes out/<run-id>/report.md
+```
+
+Useful flags for `record.py`:
+
+- `--reads-only` skips the write scenarios and the sweep. It doesn't need the `conformance` workspace check.
+- `--read-owner tea-…` (repeatable) also crawls another workspace, **reads only**. Use it to find
+  section-B values such as legacy Postgres plans, which exist only on long-lived resources.
+- `--only static_site` runs one scenario. `--no-crawl` skips the crawl. `--samples N` sets the IDs tried per operation (default 3).
+
+After a killed or crashed run, `uv run conformance/sweep.py` deletes what's left.
+
+## What it does
+
+1. **Write scenarios** (`scenarios/`): env groups, webhooks, projects and environments, registry
+   credentials, a free static site (env vars, secret files, headers, routes, deploys,
+   suspend/resume, env group linking), free Key Value and free Postgres. Each one creates
+   `conformance-<run-id>-…` resources, reads them back, updates them and deletes them in a `finally`.
+2. **Read crawl**: every `GET` in `openapi.json`. It starts with operations that have no path
+   parameters, and fills the others from IDs found in earlier responses. It stays within the
+   conformance workspace (and any `--read-owner`). `out/<run>/crawl.json` says why any operation
+   wasn't called.
+3. **Sweep**: deletes everything in the ledger, then anything named `conformance-*` in the
+   conformance workspace. It exits non-zero, listing what's left, if anything remains.
+
+### Guards
+
+Every write goes through `lib.check_write`, which refuses:
+
+- an `ownerId` other than the conformance workspace, or a create with no `ownerId`
+- a path, `projectId` or `environmentId` naming an ID this run didn't create (the ledger, `out/<run>/ledger.jsonl`)
+- any plan other than `free`, and any new service that isn't a static site or on the free plan
+
+Before the first write, `record.py` checks that the workspace is visible to the key and has
+`conformance` in its name. The crawl runs with writes switched off.
+
+Recorded bodies have secret-looking string values (`value`, `content`, `password`, connection
+strings…) replaced with `"<redacted>"`, which keeps their type, so the checks are unaffected.
+
+## Reading the report
+
+Each operation lands in one class:
+
+| Class | Meaning | What to do |
+|---|---|---|
+| New drift | Fails even the patched spec | Write a patch, or add a **Client code** row to `docs/api-accommodations.md` |
+| Documented drift | Fails the patched spec, and the doc already handles it with **Client code** | Refresh that row's **Live** date |
+| Patch still needed | Fails upstream, passes patched | Refresh the patch's **Live** date |
+| Possibly fixed | Passes upstream, and a patch touches its schemas | See below |
+| Conforms | Passes both; no patch touches it | Nothing |
+
+"Possibly fixed" is a prompt, not a verdict. A patch that widens an enum touches every operation
+returning that schema, and a response that happens not to contain the odd value passes upstream
+anyway. Before deleting a patch, check that the run actually contained the case it fixes.
+
+Which patches touch which operations isn't maintained by hand. `check.py` applies the patches to
+`upstream.json` one at a time, in `Scripts/patch.sh`'s order, and maps each diff to the schemas and
+operations it changed.
+
+The bracketed section letters (A–I) follow `docs/api-accommodations.md` and are inferred from the
+kind of validation error, so treat them as a hint.
+
+The **Python SDK** column comes from `replay_python.py`. It feeds each recorded response to the
+generated `_parse_response` with `raise_on_unexpected_status=True`, and keeps the first failure for
+each operation. The TypeScript SDK has no runtime decoder; its types come from the same internal
+schema, so a schema failure here means its types are wrong, not that it crashes.
+
+## Not covered yet
+
+- Go replay. oapi-codegen's `ParseXxxResponse` is in an `internal` package.
+- Swift replay through render-swift.
+- A scheduled GitHub Action. It would need the scoped key and the owner ID as secrets. Add it once
+  a few manual runs show cleanup is reliable.
+- Write operations with no scenario: anything paid, or that needs a resource the harness won't
+  create (disks, custom domains, blueprints, workflows, sandboxes). They appear under "Not exercised".
