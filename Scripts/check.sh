@@ -34,5 +34,13 @@ if ! cmp -s "$TMP/openapi-rust.json" "$ROOT/openapi-rust.json"; then
   exit 1
 fi
 
+# Running the Rust step on its own output must change nothing either.
+"$ROOT/Scripts/rust-spec.py" "$TMP/openapi-rust.json" "$TMP/rust-twice.json" > /dev/null
+if ! cmp -s "$TMP/openapi-rust.json" "$TMP/rust-twice.json"; then
+  echo "!!! A second run of Scripts/rust-spec.py changed the spec; it isn't idempotent." >&2
+  diff <(jq -S . "$TMP/openapi-rust.json") <(jq -S . "$TMP/rust-twice.json") | head -40 >&2 || true
+  exit 1
+fi
+
 echo "openapi.json matches upstream.json + Scripts/patch.sh, and the patches are idempotent."
 echo "openapi-rust.json matches openapi.json + Scripts/rust-spec.py."

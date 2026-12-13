@@ -37,8 +37,14 @@ curl -sSfL -o openapi.json \
   https://github.com/amalgamated-tools/render-openapi/releases/download/2026.12.12/openapi.json
 ```
 
-For Rust, download `openapi-rust.json` from the same release instead. It differs from `openapi.json`
-in four ways, because progenitor allows one success type and one error type per operation and
+For Rust, download `openapi-rust.json` instead. Only releases after `2026.12.13` include it:
+
+```sh
+curl -sSfL -o openapi-rust.json \
+  https://github.com/amalgamated-tools/render-openapi/releases/download/<tag>/openapi-rust.json
+```
+
+It differs from `openapi.json` in four ways, because progenitor allows one success type and one error type per operation and
 doesn't support some request and response kinds:
 
 - The blueprint upload (`multipart/form-data`), the task-run event stream (server-sent events) and

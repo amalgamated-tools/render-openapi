@@ -78,7 +78,9 @@ def open_enums_to_oneof(node, count=None):
     count = count if count is not None else [0]
     if isinstance(node, dict):
         if is_open_enum(node):
-            node["oneOf"] = node.pop("anyOf")
+            # The enum member goes first: progenitor's untagged enum tries members in order, and
+            # a plain string first would swallow every known value.
+            node["oneOf"] = sorted(node.pop("anyOf"), key=lambda member: "enum" not in member)
             count[0] += 1
         for value in node.values():
             open_enums_to_oneof(value, count)
