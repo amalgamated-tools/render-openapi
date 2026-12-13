@@ -119,15 +119,18 @@ class Crawl:
     def allowed(self, item) -> bool:
         if not isinstance(item, dict):
             return False
-        owner = item.get("ownerId") or item.get("workspaceId") or (item.get("owner") or {}).get("id")
+        nested = item.get("owner")
+        owner = item.get("ownerId") or item.get("workspaceId") or (nested.get("id") if isinstance(nested, dict) else None)
         return owner is None or owner in self.owners
 
     def harvest(self, op_id: str, binding: dict, body) -> None:
         if op_id == "retrieve-env-group" and isinstance(body, dict):
-            for v in body.get("envVars") or []:
-                self.pool.append(dict(binding, envVarKey=v.get("key")))
-            for f in body.get("secretFiles") or []:
-                self.pool.append(dict(binding, secretFileKey=f.get("name")))
+            # Harvest only well-formed entries: a drifted body is the checker's to report, not a crash.
+            for field, name, key in (("envVars", "envVarKey", "key"), ("secretFiles", "secretFileKey", "name")):
+                entries = body.get(field)
+                for e in entries if isinstance(entries, list) else []:
+                    if isinstance(e, dict) and isinstance(e.get(key), str) and e[key]:
+                        self.pool.append(dict(binding, **{name: e[key]}))
         src = LIST_SOURCES.get(op_id)
         if not src:
             return
@@ -275,6 +278,13 @@ def check_run_id(run_id: str) -> None:
         die(problem)
 
 
+def _positive(text: str) -> int:
+    n = int(text)
+    if n < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return n
+
+
 def make_crawl(c: Client, read_owners: list[str], samples: int, reader: bool, env) -> Crawl:
     """The crawl main() runs. The organization's audit logs are read only when its ID is given (no
     API response carries it), and with RENDER_ORG_AUDIT_KEY for that one operation when that's set.
@@ -292,7 +302,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--reads-only", action="store_true", help="skip the write scenarios")
     ap.add_argument("--read-owner", action="append", default=[], help="also crawl this workspace (reads only)")
-    ap.add_argument("--samples", type=int, default=3, help="IDs to try per operation (default 3)")
+    ap.add_argument("--samples", type=_positive, default=3, help="IDs to try per operation (default 3)")
     ap.add_argument("--only", action="append", help="run only these scenarios")
     ap.add_argument("--no-crawl", action="store_true")
     ap.add_argument("--paid", action="store_true",

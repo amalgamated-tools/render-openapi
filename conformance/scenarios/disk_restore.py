@@ -66,8 +66,20 @@ def _restore_events(c, base: str, since: datetime) -> list[dict]:
     """The service's restore events from a little before `since`."""
     start = (since - CLOCK_SLACK).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = c.ok("get", f"{base}/events", params={"type": RESTORED, "startTime": start})
-    events = [r.get("event") for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
-    return [e for e in events if isinstance(e, dict) and e.get("type") == RESTORED]
+    # An unreadable list would make an empty baseline, letting an earlier run's event pass as this
+    # one's, so refuse it rather than guess.
+    if not isinstance(rows, list):
+        raise RuntimeError(f"GET {base}/events: expected a list, got {type(rows).__name__}")
+    events = []
+    for row in rows:
+        event = row.get("event") if isinstance(row, dict) else None
+        if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+            raise RuntimeError(f"GET {base}/events: malformed entry {row!r:.200}")
+        if event["type"] == RESTORED:
+            if not isinstance(event.get("id"), str) or not event["id"]:
+                raise RuntimeError(f"GET {base}/events: restore event without an ID")
+            events.append(event)
+    return events
 
 
 def _restored_event(c, base: str, since: datetime, earlier: set) -> dict:

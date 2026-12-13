@@ -1299,3 +1299,51 @@ def test_reader_crawl_never_uses_the_audit_key_or_org(tmp_path):
     seen = _crawl_auth(tmp_path, True, AUDIT_ENV)
     assert not any(p.startswith("/organizations/") for p in seen)
     assert set().union(*seen.values()) == {"Bearer main-key"}
+
+
+@pytest.mark.parametrize("body", [
+    {"events": []},                                   # an object, not a list
+    [{"cursor": "c", "event": None}],                 # an entry without an event
+    [{"cursor": "c", "event": {"type": "disk_snapshot_restored"}}],  # a restore event without an ID
+])
+def test_unreadable_restore_events_fail_rather_than_make_an_empty_baseline(kept_client, body):
+    fake = KeptRender(kept_service(), snaps=[{"snapshotKey": "new", "createdAt": "2026-12-13T00:00:00Z"}])
+    fake.override[("GET", f"/services/{KEPT_SRV}/events")] = (200, body)
+    with pytest.raises(RuntimeError, match="/events"):
+        disk_restore.run(kept_client(fake), RUN)
+    assert ("POST", f"/disks/{KEPT_DSK}/snapshots/restore") not in fake.writes
+    assert fake.svc["suspended"] == "suspended"
+
+
+def test_a_malformed_env_group_does_not_stop_the_crawl(tmp_path):
+    group = "evg-minemineminemine"
+    seen: list[str] = []
+
+    def handle(req):
+        path = req.url.path.removeprefix("/v1")
+        seen.append(path)
+        if path == "/env-groups":
+            return httpx.Response(200, json=[{"id": group, "ownerId": OWN}])
+        if path == f"/env-groups/{group}":
+            return httpx.Response(200, json={"id": group, "ownerId": OWN, "envVars": [None, 3, {"key": "OK"}],
+                                             "secretFiles": "not-a-list"})
+        return httpx.Response(200, json=[])
+
+    c = lib.Client(api_key="k", owner=OWN, run_dir=tmp_path, spec=SPEC, ledger=lib.Ledger(tmp_path / "l.jsonl"))
+    crawl = record.make_crawl(c, [], 1, True, {})
+    c._http = httpx.Client(base_url=lib.DEFAULT_BASE_URL, transport=httpx.MockTransport(handle))
+    crawl.run()
+    assert f"/env-groups/{group}/env-vars/OK" in seen  # only the well-formed entry was harvested
+    assert seen[-1] != f"/env-groups/{group}"  # the crawl went on past the malformed body
+
+
+def test_crawl_ignores_a_non_object_owner():
+    crawl = record.Crawl(None, [OWN], 1)
+    assert crawl.allowed({"id": "x", "owner": "tea-someone"})
+
+
+@pytest.mark.parametrize("value", ["0", "-2"])
+def test_samples_must_be_positive(value):
+    import argparse
+    with pytest.raises(argparse.ArgumentTypeError):
+        record._positive(value)
