@@ -112,6 +112,15 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    only at that commit (`lib.WORKFLOW_COMMIT`), and runs only of this run's workflow. Versions and
    runs need `--paid` too; cancels and the delete don't. To change the workflow's code, push to that
    repo and update the commit.
+
+   `--paid` also runs `dedicated_ips`. It creates one dedicated IP set in Oregon, waits for it to
+   be `RUNNING` with IPs, renames it and lists it, and deletes it at teardown. A set bills $100 a
+   month, so a run costs cents. The guard allows one set per run, with `--paid`, and never with
+   `environmentIds`. A deleted set counts against the workspace's limit of 4 for a retention
+   window, so if Render refuses with that limit the scenario skips rather than failing.
+
+   The crawl reads organization audit logs when `RENDER_CONFORMANCE_ORG` holds the organization's
+   `org-…` ID. No API response includes it; copy it from the dashboard.
 2. **Read crawl**: every `GET` in `openapi.json`. It starts with operations that have no path
    parameters, and fills the others from IDs found in earlier responses. It stays within the
    conformance workspace (and any `--read-owner`). `out/<run>/crawl.json` says why any operation
@@ -208,7 +217,7 @@ schema, so a schema failure here means its types are wrong, not that it crashes.
 - A scheduled GitHub Action. It would need the scoped key and the owner ID as secrets. Add it once
   a few manual runs show cleanup is reliable.
 - Write operations with no scenario: those that need a resource the harness won't create
-  (Blueprint syncs, dedicated IPs), paid Postgres (failover, point-in-time recovery), and
+  (Blueprint syncs), paid Postgres (failover, point-in-time recovery), and
   paid operations when `--paid` isn't given. They appear under "Not exercised".
 - Build sources, unless the key has the `buildsources.read_write` scope. Without it the scenario's
   `POST /build-sources` is refused with a `403` and the rest of that part is skipped. The dashboard

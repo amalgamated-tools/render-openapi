@@ -61,6 +61,7 @@ KINDS = [
     ("/webhooks", "webhook"),
     ("/registrycredentials", "registry-credential"),
     ("/projects", "project"),
+    ("/dedicated-ips", "dedicated-ip"),
 ]
 LIST_PATH = {kind: path for path, kind in KINDS}
 

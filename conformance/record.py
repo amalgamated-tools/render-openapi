@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import os
 import re
 import secrets
 import sys
@@ -83,6 +84,9 @@ LIST_SOURCES: dict[str, tuple[str, str]] = {
     "list-sandbox-builds": ("buildId", "id"),
     "list-sandbox-snapshots": ("snapshotId", "id"),
 }
+
+# The conformance workspace's organization ID (`org-…`), for its audit logs. Optional.
+ORG_ENV = "RENDER_CONFORMANCE_ORG"
 
 # Streaming endpoints (WebSocket, server-sent events): a plain GET would hang or mean nothing.
 SKIP = {"subscribe-logs", "streamTaskRunsEvents"}
@@ -340,6 +344,11 @@ def main() -> int:
         if not args.no_crawl:
             print("== crawl")
             crawl = Crawl(c, [c.owner] + args.read_owner, args.samples)
+            # No API response carries the organization's ID, so audit logs are read only when it's
+            # given. It belongs to the conformance key's organization, not the reader key's.
+            org = os.environ.get(ORG_ENV)
+            if org and not args.reader:
+                crawl.pool.append({"orgId": org})
             crawl.run()
             (run_dir / "crawl.json").write_text(json.dumps(crawl.status, indent=2, sort_keys=True))
     finally:

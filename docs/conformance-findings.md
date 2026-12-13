@@ -48,12 +48,10 @@ sandbox group, and `20261213-212403-7398`) and workflows (`20261213-214753-d1e6`
 
 ### Coverage across every run
 
-Of the 275 operations in `openapi.json`, 252 have had at least one `2xx` response in some run.
-The other 23:
+Of the 275 operations in `openapi.json`, 256 have had at least one `2xx` response in some run.
+The other 19:
 
-- **Never called (17).** Dedicated IPs (create, read, update, delete): the workspace can have them,
-  but it has none to read and no scenario creates one (they're billed at $100 a month, and a
-  deleted set counts against the limit of 4 during a retention window). Organization audit logs:
+- **Never called (13).** Organization audit logs:
   they need the organization's `org-…` ID, which no API response the harness reads includes. Blueprint update and delete, and member update and
   remove, which no scenario creates a target for; maintenance update and trigger, which need a
   scheduled maintenance run; Postgres failover and recovery; deleting the log and metrics streams;

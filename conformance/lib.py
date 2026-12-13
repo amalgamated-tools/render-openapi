@@ -239,6 +239,13 @@ MAX_IDLE_SECONDS = 300
 MAX_SNAPSHOT_TTL = 86400
 MAX_SANDBOXES = 2  # the kept group's concurrency limit
 
+# A dedicated IP set bills $100 a month until it's deleted, and a deleted one still counts against
+# the workspace's limit (4) through a retention window. So a run may make one, with --paid, and
+# only with the fields below: `environmentIds` would apply it to services, which this run's needn't.
+DEDICATED_IP_FIELDS = {"post": frozenset({"name", "description", "ownerId", "region"}),
+                       "patch": frozenset({"name", "description"})}
+MAX_DEDICATED_IPS = 1
+
 # Runs are started by naming a task or flow as `<workflow slug>/<name>`, not by ID.
 RUN_STARTS = {"task-runs": "task", "flow-runs": "flow"}
 
@@ -320,6 +327,9 @@ def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, p
         slug = target.split("/", 1)[0] if isinstance(target, str) and "/" in target else None
         if slug not in ledger.slugs:
             raise GuardError(f"POST {path}: {field_} {target!r} is not in a workflow this run created")
+    if method == "post" and segs == ["dedicated-ips"]:
+        if sum(e["kind"] == "dedicated-ip" for e in ledger.entries) >= MAX_DEDICATED_IPS:
+            raise GuardError(f"POST {path}: this run already made {MAX_DEDICATED_IPS} dedicated IP set(s)")
     if isinstance(body, dict):
         if "ownerId" in body and body["ownerId"] != owner:
             raise GuardError(f"{method.upper()} {path}: ownerId {body['ownerId']} is not the conformance owner")
@@ -349,6 +359,12 @@ def _check_cost(method: str, path: str, segs: list[str], body: dict, paid: bool)
         _check_sandbox(where, body, paid)
     if segs[0] == "workflows" and method in ("post", "patch"):
         _check_workflow(where, method, body, paid)
+    if segs[0] == "dedicated-ips" and method in DEDICATED_IP_FIELDS:
+        if method == "post" and not paid:
+            raise GuardError(f"{where}: a dedicated IP set is billed; pass --paid")
+        extra = set(body) - DEDICATED_IP_FIELDS[method]
+        if extra:
+            raise GuardError(f"{where}: field(s) {', '.join(sorted(extra))} not allowed on a dedicated IP set")
     if method == "post" and segs == ["workflowversions"] and not paid:
         raise GuardError(f"{where}: a workflow version is a billed build; pass --paid")
     if method == "post" and segs == ["workflowversions"] and body.get("commit") != WORKFLOW_COMMIT:
