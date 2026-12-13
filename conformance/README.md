@@ -78,6 +78,14 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    suspend/resume, scaling to 2 and back, autoscaling, a canceled job, and a 1 GB disk with its
    snapshots) and a busybox cron job (a triggered run, then canceled). A run keeps them well under
    an hour.
+
+   `--paid` also runs `disk_restore`, which restores a real snapshot. Render snapshots disks once a
+   day and can't take one on demand, so this scenario keeps one starter service with a 1 GB disk,
+   both named `conformance-kept`, across runs. The first run creates and suspends it. Later runs
+   resume it, restore its newest snapshot, check it comes back live and suspend it again; until a
+   snapshot exists they only list snapshots. Teardown and the sweep never delete it, and the guard
+   allows only suspend, resume and snapshot restore on it. To remove it, delete `conformance-kept`
+   in the dashboard.
 2. **Read crawl**: every `GET` in `openapi.json`. It starts with operations that have no path
    parameters, and fills the others from IDs found in earlier responses. It stays within the
    conformance workspace (and any `--read-owner`). `out/<run>/crawl.json` says why any operation

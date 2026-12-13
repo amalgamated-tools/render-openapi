@@ -23,7 +23,7 @@ ORDER = ["workspace", "env_groups", "webhooks", "projects", "registry_credential
          "key_value", "postgres"]
 # Run only with --paid: these create services on the starter plan, billed by the minute while they
 # exist (a run keeps them for well under an hour).
-PAID_ORDER = ["paid_service", "cron_job"]
+PAID_ORDER = ["paid_service", "cron_job", "disk_restore"]
 
 
 # Every suffix a scenario names a resource with. The sweep matches this run's leftovers by exact
@@ -102,6 +102,24 @@ def wait_for(c, path: str, field: str, want: set[str], timeout: int = 600, every
         time.sleep(every)
     c.request("get", path)
     return body
+
+
+DEPLOY_DONE = {"live", "build_failed", "update_failed", "canceled", "deactivated", "pre_deploy_failed"}
+
+
+def settle_deploys(c, base: str, timeout: int = 600, every: int = 15) -> bool:
+    """Wait until none of the service's recent deploys is still in flight. Polls aren't recorded.
+    Returns whether they settled."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        resp = c.request("get", f"{base}/deploys", params={"limit": 10}, record=False)
+        rows = resp.json() if resp.status_code == 200 else None
+        if isinstance(rows, list) and all(
+                (r.get("deploy") or {}).get("status") in DEPLOY_DONE for r in rows if isinstance(r, dict)):
+            return True
+        time.sleep(every)
+    print(f"    deploys on {base} still in flight after {timeout}s")
+    return False
 
 
 def run_teardown(c) -> None:

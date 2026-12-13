@@ -8,12 +8,9 @@ renamed, its snapshots listed and a restore attempted, then deleted). The guard 
 The disk comes last: Render doesn't allow previews or scaling past one instance on a service with
 a disk. Everything is billed by the minute while it exists.
 """
-import time
-
-from . import delete, name, try_step, wait_for
+from . import DEPLOY_DONE as DONE, delete, name, settle_deploys, try_step, wait_for
 
 IMAGE = "docker.io/library/nginx:latest"
-DONE = {"live", "build_failed", "update_failed", "canceled", "deactivated", "pre_deploy_failed"}
 JOB_DONE = {"succeeded", "failed", "canceled"}
 
 
@@ -68,22 +65,9 @@ def run(c, run_id):
 
     _job(c, base)
     # Resume and scaling start deploys, and Render refuses a disk while any is pending.
-    _settle(c, base)
+    settle_deploys(c, base)
     _disk(c, run_id, sid)
     c.request("get", f"{base}/events")
-
-
-def _settle(c, base, timeout=600, every=15):
-    """Wait until none of the service's recent deploys is still in flight. Polls aren't recorded."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        resp = c.request("get", f"{base}/deploys", params={"limit": 10}, record=False)
-        rows = resp.json() if resp.status_code == 200 else None
-        if isinstance(rows, list) and all(
-                (r.get("deploy") or {}).get("status") in DONE for r in rows if isinstance(r, dict)):
-            return
-        time.sleep(every)
-    print(f"  deploys on {base} still in flight after {timeout}s; trying the disk anyway")
 
 
 def _job(c, base):

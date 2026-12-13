@@ -463,6 +463,41 @@ def test_cost_limits(tmp_path, method, path, body, paid, allowed):
             lib.check_write(method, path, body, OWN, led, paid=paid)
 
 
+KEPT_SRV = "srv-keptkeptkeptkeptkept"
+KEPT_DSK = "dsk-keptkeptkeptkeptkept"
+
+
+@pytest.mark.parametrize("method,path,body,allowed", [
+    ("post", f"/services/{KEPT_SRV}/suspend", None, True),
+    ("post", f"/services/{KEPT_SRV}/resume", None, True),
+    ("post", f"/disks/{KEPT_DSK}/snapshots/restore", {"snapshotKey": "k"}, True),
+    # Never an update, delete or anything else on a kept resource.
+    ("delete", f"/services/{KEPT_SRV}", None, False),
+    ("patch", f"/services/{KEPT_SRV}", {"name": "x"}, False),
+    ("delete", f"/disks/{KEPT_DSK}", None, False),
+    ("patch", f"/disks/{KEPT_DSK}", {"name": "x"}, False),
+    ("post", f"/services/{KEPT_SRV}/deploys", {}, False),
+    ("post", f"/services/{KEPT_SRV}/scale", {"numInstances": 2}, False),
+    # Nor may a body point at one.
+    ("post", "/disks", {"name": "x", "sizeGB": 1, "mountPath": "/d", "serviceId": KEPT_SRV}, False),
+    # An ID that isn't kept is still foreign.
+    ("post", "/services/srv-someoneelsesxxxx/suspend", None, False),
+])
+def test_kept_writes(tmp_path, method, path, body, allowed):
+    led = lib.Ledger(tmp_path / "l.jsonl")
+    kept = {KEPT_SRV, KEPT_DSK}
+    if allowed:
+        lib.check_write(method, path, body, OWN, led, paid=True, kept=kept)
+    else:
+        with pytest.raises(lib.GuardError):
+            lib.check_write(method, path, body, OWN, led, paid=True, kept=kept)
+
+
+def test_sweep_skips_the_kept_name():
+    assert not sweep._matches(lib.KEPT_NAME, None)
+    assert sweep._matches("conformance-20261213-000000-abcd-web", None)
+
+
 def test_paid_scenarios_need_the_flag(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["record.py", "--only", "paid_service", "--run-id", "t1"])
     monkeypatch.setattr(record, "OUT", tmp_path)

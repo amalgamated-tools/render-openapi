@@ -185,6 +185,19 @@ OWNER_PATHS = ("/notification-settings/owners/", "/logs/streams/owner/", "/metri
 ID_FIELDS = ("resourceIds", "serviceIds", "envGroupIds", "environmentIds", "projectId", "environmentId",
              "workflowId", "serviceId", "sandboxGroupId", "buildSourceId")
 
+# Resources kept between runs, so they live long enough for Render's daily disk snapshot. Both the
+# service and its disk carry this name. It can't be any run's `conformance-<run-id>-<suffix>`, and
+# the sweep skips it by name; nothing kept is ever put in a ledger.
+KEPT_NAME = "conformance-kept"
+
+# The only writes allowed on a kept resource (Client.kept), as templates with `{kept}` for its ID.
+# Never an update or a delete: the kept service and disk are removed by hand, if ever.
+KEPT_WRITES = frozenset({
+    ("post", "/services/{kept}/suspend"),
+    ("post", "/services/{kept}/resume"),
+    ("post", "/disks/{kept}/snapshots/restore"),
+})
+
 # Runs are started by naming a task or flow as `<workflow slug>/<name>`, not by ID.
 RUN_STARTS = {"task-runs": "task", "flow-runs": "flow"}
 
@@ -204,12 +217,20 @@ def _ids_in(src: Any) -> list[tuple[str, str]]:
 
 
 def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, params: dict | None = None,
-                paid: bool = False) -> None:
+                paid: bool = False, kept: frozenset[str] | set[str] = frozenset()) -> None:
     """Refuse any write that could touch something other than this run's own resources, or that
-    could cost more than a free plan (or, with `paid`, the `starter` plan within the limits above)."""
+    could cost more than a free plan (or, with `paid`, the `starter` plan within the limits above).
+    `kept` resources (KEPT_NAME) may only get the writes in KEPT_WRITES."""
     segs = [s for s in path.split("/") if s]
     owner_path = path.startswith(OWNER_PATHS) and segs[-1] == owner
-    foreign = [s for s in segs if ID_RE.match(s) and s not in ledger.ids and not (owner_path and s == owner)]
+    kept_segs = [s for s in segs if s in kept and s not in ledger.ids]
+    if kept_segs:
+        tmpl = "/" + "/".join("{kept}" if s in kept_segs else s for s in segs)
+        if len(kept_segs) != 1 or (method, tmpl) not in KEPT_WRITES:
+            raise GuardError(f"{method.upper()} {path}: {', '.join(kept_segs)} is kept between runs; "
+                             "only suspend, resume and snapshot restore may touch it")
+    foreign = [s for s in segs if ID_RE.match(s) and s not in ledger.ids and s not in kept_segs
+               and not (owner_path and s == owner)]
     if foreign:
         raise GuardError(f"{method.upper()} {path}: {', '.join(foreign)} was not created by this run")
     # IDs can also travel in the body or the query (POST/DELETE /environments/{id}/resources move
@@ -276,6 +297,7 @@ class Client:
     scenario: str | None = None
     writes_allowed: bool = False
     paid: bool = False  # --paid: services may use PAID_PLAN
+    kept: set[str] = field(default_factory=set)  # IDs of KEPT_NAME resources found this run
     _http: httpx.Client = field(init=False)
 
     def __post_init__(self):
@@ -296,7 +318,7 @@ class Client:
             if not self.writes_allowed:
                 raise GuardError(f"{method.upper()} {path}: writes are off (owner check failed or --reads-only)")
             check_write(method, path, json_body if form is None else form, self.owner, self.ledger, params,
-                        paid=self.paid)
+                        paid=self.paid, kept=self.kept)
         for attempt in range(6):
             if form is not None or files is not None:
                 resp = self._http.request(method.upper(), path, params=params, data=form, files=files)

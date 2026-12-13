@@ -40,7 +40,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import NAME_PREFIX, OUT, Client, ListError, error_message, foreign_environments, make_client, verify_owner  # noqa: E402
+from lib import KEPT_NAME, NAME_PREFIX, OUT, Client, ListError, error_message, foreign_environments, make_client, verify_owner  # noqa: E402
 from scenarios import SUFFIXES  # noqa: E402
 
 # (list path, ledger kind). Children before parents: a project's environments go before it.
@@ -123,7 +123,10 @@ class Owned:
 
 
 def _matches(name: str, prefix: str | None) -> bool:
-    """prefix None: any `conformance-` name. Otherwise exactly prefix + a known scenario suffix."""
+    """prefix None: any `conformance-` name but KEPT_NAME. Otherwise exactly prefix + a known
+    scenario suffix."""
+    if name == KEPT_NAME:
+        return False
     if prefix is None:
         return name.startswith(NAME_PREFIX)
     return name.startswith(prefix) and name[len(prefix):] in SUFFIXES
