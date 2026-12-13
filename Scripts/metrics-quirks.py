@@ -17,6 +17,8 @@ Measured 2026-11 against a real workspace, read-only:
 3. GET /metrics/filters/path answers `400 invalid filter parameter: startTime is not a valid field`
    to a time range, and the same for `resolutionSeconds`. Its own description says the suggestions
    come from the most recent 5000 log lines, so there's no window to give it. All three are dropped.
+   It also answers `null`, not `[]`, for a service with no logs yet (measured 2026-12-13 by the
+   conformance harness, on a freshly created static site), so its 200 schema is marked `nullable`.
 
 4. GET /metrics/task-runs-queued and /metrics/task-runs-completed answer `400 ... does not support
    aggregation method NONE` to every request, and the spec declares no way to choose one. They work
@@ -106,6 +108,12 @@ def main():
 
     if "/metrics/filters/path" in spec["paths"]:
         drop(spec, "/metrics/filters/path", {"startTime", "endTime", "resolutionSeconds"})
+        ok = spec["paths"]["/metrics/filters/path"]["get"]["responses"].get("200", {})
+        schema = ok.get("content", {}).get("application/json", {}).get("schema")
+        if isinstance(schema, dict) and "$ref" not in schema:
+            schema["nullable"] = True
+        else:
+            print("  warn: /metrics/filters/path 200 schema not inline; not marked nullable", file=sys.stderr)
     else:
         print("  warn: /metrics/filters/path not found", file=sys.stderr)
 

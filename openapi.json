@@ -11919,7 +11919,8 @@
                   "items": {
                     "type": "string",
                     "example": "/user/*"
-                  }
+                  },
+                  "nullable": true
                 }
               }
             }

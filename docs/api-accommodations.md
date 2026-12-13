@@ -66,15 +66,17 @@ The spec marks these required and non-nullable. A strict decoder fails the whole
 | Webhook `eventFilter` | `null` when the webhook gets every event | 2026-12-13: still `null` | `webhook-quirks.py` |
 | `GET /logs/streams/resource` (the whole body) | `null` instead of `[]` when nothing matches | 2026-12-12: still `null` | `stream-quirks.py` |
 | `GET /logs/values` (the whole body) | `null` instead of `[]` when the window has no values | 2026-12-13 | `stream-quirks.py` |
+| `GET /metrics/filters/path` (the whole body) | `null` instead of `[]` for a service with no logs yet | 2026-12-13 | `metrics-quirks.py` |
 | `GET /workflows`, `GET /workflowversions`, `GET /tasks` (the whole body) | `null` instead of `[]` when the workspace has none | 2026-12-13: `null` on an empty workspace (`/task-runs`, `/flows`, `/flow-runs` send `[]`) | `workflow-quirks.py` |
 
 For object properties, these patches drop the field from `required` without marking it `nullable`.
 Many generators decode a missing property and an explicit `null` the same way, and that's all these
 need. If your generator or validator tells them apart, also allow `null` for these properties.
 
-`GET /logs/streams/resource`, `GET /logs/values`, `GET /workflows`, `GET /workflowversions` and
-`GET /tasks` are different: the whole response body can be JSON `null`, so `stream-quirks.py` and
-`workflow-quirks.py` mark the response itself `nullable`. Treat a `null` body as an empty list.
+`GET /logs/streams/resource`, `GET /logs/values`, `GET /metrics/filters/path`, `GET /workflows`,
+`GET /workflowversions` and `GET /tasks` are different: the whole response body can be JSON `null`,
+so `stream-quirks.py`, `metrics-quirks.py` and `workflow-quirks.py` mark the response itself
+`nullable`. Treat a `null` body as an empty list.
 
 Since fixed in the spec (checked against `upstream.json` on 2026-12-12): three schemas used to list
 a property in `required` without defining it, so generators silently dropped it.
