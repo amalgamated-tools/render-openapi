@@ -256,6 +256,11 @@ def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, p
         raise GuardError(f"{method.upper()} {path}: {', '.join(foreign)} was not created by this run")
     # IDs can also travel in the body or the query (POST/DELETE /environments/{id}/resources move
     # and unlink `resourceIds`); every one of those must be this run's too.
+    # httpx also takes params as a string, pairs or QueryParams, which _ids_in can't read; a write
+    # must use a dict so every ID in its query is checked.
+    if params is not None and not isinstance(params, dict):
+        raise GuardError(f"{method.upper()} {path}: a write's query parameters must be a dict, "
+                         f"not {type(params).__name__}")
     for where, src in (("body", body), ("query", params)):
         foreign = [f"{k} {i}" for k, i in _ids_in(src) if i not in ledger.ids]
         if foreign:
@@ -368,6 +373,10 @@ class Client:
         """`form` and `files` send multipart/form-data instead of JSON; the guard checks `form`
         as it would a JSON body."""
         method = method.lower()
+        # httpx sends an absolute URL as given, with the API key, rather than under base_url. Every
+        # request, reads included, must be a path under the API.
+        if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or "://" in path:
+            raise GuardError(f"{method.upper()} {path!r}: requests must use a path under the API, not a URL")
         _check_multipart(method, path, json_body, form, files)
         if method != "get":
             if not self.writes_allowed:

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from lib import KEPT_NAME, ListError
 
-from . import DEPLOY_DONE, settle_deploys, try_step, wait_for
+from . import DEPLOY_DONE, settle_deploys, wait_for
 
 IMAGE = "docker.io/library/nginx:alpine"
 MOUNT = "/var/conformance"
@@ -134,11 +134,19 @@ def run(c, run_id):  # noqa: ARG001 - the kept service has a fixed name, not a p
         if svc.get("suspended") == "suspended":
             c.ok("post", f"{base}/resume")
             settle_deploys(c, base)
-        try_step("restore snapshot", lambda: c.ok("post", f"{path}/snapshots/restore",
-                                                  json_body={"snapshotKey": newest["snapshotKey"]}))
-        settle_deploys(c, base)
-        c.request("get", base)
-        c.request("get", f"{base}/deploys", params={"limit": 5})
+        # The restore is what this scenario exists for, so a refused one fails it.
+        c.ok("post", f"{path}/snapshots/restore", json_body={"snapshotKey": newest["snapshotKey"]})
+        if not settle_deploys(c, base):
+            raise RuntimeError(f"kept service {sid}: deploys still in flight after the restore")
+        deploys = c.ok("get", f"{base}/deploys", params={"limit": 5})
+        latest = (deploys[0].get("deploy") or {}) if isinstance(deploys, list) and deploys else {}
+        if latest.get("status") != "live":
+            raise RuntimeError(f"kept service {sid}: latest deploy after the restore is "
+                               f"{latest.get('status')!r}, not live")
+        state = c.ok("get", base) or {}
+        if state.get("suspended") != "not_suspended":
+            raise RuntimeError(f"kept service {sid} is {state.get('suspended')!r} after the restore, not running")
+        print(f"    restored snapshot {newest['snapshotKey']} onto {did}; deploy {latest.get('id')} is live")
         c.request("get", f"{base}/events")
     finally:
         # Every path ends suspended, including a run that finds the service running (say, after an

@@ -772,6 +772,7 @@ class KeptRender:
         self.disk = {"id": KEPT_DSK, "name": lib.KEPT_NAME, "mountPath": disk_restore.MOUNT, "serviceId": KEPT_SRV}
         self.snaps = snaps or []
         self.suspend_works = suspend_works
+        self.deploy_status = "live"
         self.override: dict[tuple[str, str], tuple[int, object]] = {}
         self.fail_times: dict[tuple[str, str], int] = {}  # answer 500 this many times, then normally
         self.writes: list[tuple[str, str]] = []
@@ -805,7 +806,8 @@ class KeptRender:
         if (req.method, path) == ("GET", f"/services/{KEPT_SRV}"):
             return httpx.Response(200, json=self.svc)
         if path.endswith("/deploys"):
-            return httpx.Response(200, json=[])
+            return httpx.Response(200, json=[{"cursor": "c", "deploy": {"id": "dep-keptkeptkeptkeptkept",
+                                                                         "status": self.deploy_status}}])
         return httpx.Response(200, json={"status": "live"})
 
 
@@ -869,7 +871,7 @@ def test_failed_disk_list_gets_no_writes(kept_client, status, body):
 
 def test_suspend_is_attempted_when_the_status_read_fails(kept_client):
     fake = KeptRender(kept_service(suspended="not_suspended"))
-    fake.fail_times[("GET", f"/services/{KEPT_SRV}")] = 6  # every retry of the first read
+    fake.fail_times[("GET", f"/services/{KEPT_SRV}")] = 1  # only the read before the suspend; 500s aren't retried
     disk_restore.run(kept_client(fake), RUN)
     assert ("POST", f"/services/{KEPT_SRV}/suspend") in fake.writes
     assert fake.svc["suspended"] == "suspended"
@@ -897,6 +899,24 @@ def test_restore_runs_and_ends_suspended(kept_client):
     assert fake.writes == [("POST", f"/services/{KEPT_SRV}/resume"),
                            ("POST", f"/disks/{KEPT_DSK}/snapshots/restore"),
                            ("POST", f"/services/{KEPT_SRV}/suspend")]
+    assert fake.svc["suspended"] == "suspended"
+
+
+@pytest.mark.parametrize("deploy_status", ["update_failed", "build_failed", "canceled"])
+def test_restore_whose_deploy_fails_fails_the_scenario_and_still_suspends(kept_client, deploy_status):
+    fake = KeptRender(kept_service(), snaps=[{"snapshotKey": "new", "createdAt": "2026-12-13T00:00:00Z"}])
+    fake.deploy_status = deploy_status
+    with pytest.raises(RuntimeError, match="not live"):
+        disk_restore.run(kept_client(fake), RUN)
+    assert ("POST", f"/disks/{KEPT_DSK}/snapshots/restore") in fake.writes
+    assert fake.svc["suspended"] == "suspended"
+
+
+def test_refused_restore_fails_the_scenario_and_still_suspends(kept_client):
+    fake = KeptRender(kept_service(), snaps=[{"snapshotKey": "new", "createdAt": "2026-12-13T00:00:00Z"}])
+    fake.override[("POST", f"/disks/{KEPT_DSK}/snapshots/restore")] = (400, {"message": "no"})
+    with pytest.raises(RuntimeError, match="400"):
+        disk_restore.run(kept_client(fake), RUN)
     assert fake.svc["suspended"] == "suspended"
 
 
@@ -1033,3 +1053,28 @@ def test_postgres_preflight_failure_does_not_create(tmp_path, status, body):
         postgres.run(c, RUN)
     assert not [e for e in (tmp_path / "exchanges.jsonl").read_text().splitlines()
                 if json.loads(e)["method"] != "get"]
+
+
+@pytest.mark.parametrize("method", ["get", "delete"])
+@pytest.mark.parametrize("url", ["https://evil.example/services", "http://api.render.com/v1/services",
+                                 "//evil.example/services", "services", "evil.example://x"])
+def test_request_to_anything_but_an_api_path_never_reaches_the_wire(tmp_path, method, url):
+    fake = FakeRender({})
+    sent = []
+    fake.handle = lambda req: sent.append(str(req.url)) or httpx.Response(200, json=[])
+    c = client(tmp_path, fake)
+    with pytest.raises(lib.GuardError, match="path under the API"):
+        c.request(method, url)
+    assert sent == []
+
+
+@pytest.mark.parametrize("params", [[("resourceIds", ENV_FOREIGN)], f"resourceIds={ENV_FOREIGN}",
+                                    httpx.QueryParams({"resourceIds": ENV_FOREIGN}), ((("resourceIds", ENV_FOREIGN)),)])
+def test_write_params_that_arent_a_dict_never_reach_the_wire(tmp_path, params):
+    fake = FakeRender({})
+    sent = []
+    fake.handle = lambda req: sent.append(str(req.url)) or httpx.Response(204)
+    c = client(tmp_path, fake, [(ENV_MINE, "environment", f"/environments/{ENV_MINE}")])
+    with pytest.raises(lib.GuardError, match="must be a dict"):
+        c.request("delete", f"/environments/{ENV_MINE}/resources", params=params)
+    assert sent == []
