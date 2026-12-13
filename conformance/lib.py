@@ -57,6 +57,23 @@ def unwrap(item: Any) -> Any:
     return item
 
 
+def redact_logs(body: Any) -> Any:
+    """Log lines are free text written by the app, so they may hold anything; keep their shape only."""
+    if isinstance(body, dict) and isinstance(body.get("logs"), list):
+        body = dict(body, logs=[dict(l, message="<log line, not kept>") if isinstance(l, dict) and "message" in l
+                                else l for l in body["logs"]])
+    return body
+
+
+def error_message(resp) -> str:
+    """Render's error bodies are `{"id", "message"}`; report the message, never a whole body."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return f"<{len(resp.content)} bytes of {resp.headers.get('content-type')}>"
+    return str(body.get("message"))[:300] if isinstance(body, dict) else f"<{type(body).__name__} body>"
+
+
 def redact(v: Any) -> Any:
     if isinstance(v, dict):
         return {k: ("<redacted>" if k in SECRET_KEYS and isinstance(x, str) else redact(x)) for k, x in v.items()}
@@ -135,6 +152,10 @@ class Ledger:
 
 class GuardError(Exception):
     pass
+
+
+class ListError(Exception):
+    """A list couldn't be read to its end."""
 
 
 FREE_ONLY = {"/postgres": "plan", "/key-value": "plan"}
@@ -226,7 +247,10 @@ class Client:
             try:
                 rbody, kind = resp.json(), "json"
             except ValueError:
-                rbody, kind = resp.text[:2000], "text"
+                # Not kept: a plain-text body can't be redacted by key, and only its kind is judged.
+                rbody, kind = f"<{len(resp.content)} bytes of {resp.headers.get('content-type')}, not kept>", "text"
+        if tmpl and tmpl.startswith("/logs") and not tmpl.startswith("/logs/streams"):
+            rbody = redact_logs(rbody)
         ex = {
             "at": now_iso(), "scenario": self.scenario,
             "operationId": self.spec.operation_id(method, tmpl), "method": method, "template": tmpl,
@@ -241,11 +265,14 @@ class Client:
     def ok(self, method: str, path: str, **kw) -> Any:
         resp = self.request(method, path, **kw)
         if resp.status_code >= 300:
-            raise RuntimeError(f"{method.upper()} {path} -> {resp.status_code}: {resp.text[:300]}")
+            raise RuntimeError(f"{method.upper()} {path} -> {resp.status_code}: {error_message(resp)}")
         return resp.json() if resp.content else None
 
     def list_all(self, path: str, params: dict | None = None, limit: int = 100, max_pages: int = 20) -> list:
-        """Follow cursors; returns unwrapped items. Not recorded beyond the first page."""
+        """Follow cursors; returns unwrapped items. Not recorded beyond the first page.
+
+        Raises ListError rather than return a partial list: the sweep reads an empty list as
+        "nothing left", so a failed page must not look like the end of the list."""
         items, cursor = [], None
         for page in range(max_pages):
             q = dict(params or {}, limit=limit)
@@ -253,15 +280,17 @@ class Client:
                 q["cursor"] = cursor
             resp = self.request("get", path, params=q, record=page == 0)
             if resp.status_code != 200:
-                break
-            body = resp.json()
-            if not isinstance(body, list) or not body:
-                break
+                raise ListError(f"GET {path} page {page + 1} -> {resp.status_code}: {error_message(resp)}")
+            body = resp.json() if resp.content else None
+            if body is None:
+                return items  # a null body is how some lists say "empty" (docs/api-accommodations.md)
+            if not isinstance(body, list):
+                raise ListError(f"GET {path} page {page + 1}: expected a list, got {type(body).__name__}")
             items += [unwrap(x) for x in body]
-            cursor = body[-1].get("cursor") if isinstance(body[-1], dict) else None
+            cursor = body[-1].get("cursor") if body and isinstance(body[-1], dict) else None
             if not cursor or len(body) < limit:
-                break
-        return items
+                return items
+        raise ListError(f"GET {path}: more than {max_pages} pages of {limit}")
 
 
 def verify_owner(client: Client) -> dict:

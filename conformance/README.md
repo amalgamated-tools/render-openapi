@@ -56,7 +56,9 @@ Useful flags for `record.py`:
   section-B values such as legacy Postgres plans, which exist only on long-lived resources.
 - `--only static_site` runs one scenario. `--no-crawl` skips the crawl. `--samples N` sets the IDs tried per operation (default 3).
 
-After a killed or crashed run, `uv run conformance/sweep.py` deletes what's left.
+After a killed or crashed run, `uv run conformance/sweep.py` deletes every ledgered resource that's
+still in the conformance workspace. Add `--delete-unledgered` to also delete `conformance-*`
+resources no ledger lists; do that only when no other run is going.
 
 Findings from the first runs are written up in [`docs/conformance-findings.md`](../docs/conformance-findings.md).
 
@@ -72,8 +74,12 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    conformance workspace (and any `--read-owner`). `out/<run>/crawl.json` says why any operation
    wasn't called.
 3. **Teardown**: runs the queued deletes, the last scenario first, each in the order it was written.
-4. **Sweep**: deletes everything in the ledger, then anything named `conformance-*` in the
-   conformance workspace. It exits non-zero, listing what's left, if anything remains.
+4. **Sweep**: deletes everything in the ledger that is shown to be in the conformance workspace
+   (its owner ID matches, or it's in the list filtered to that workspace), then anything named
+   with this run's ID (`conformance-<run-id>-*`), which catches a create that never reached the
+   ledger. Other `conformance-*` resources, such as another run's or the free database the
+   Postgres scenario leaves alone, are listed, not deleted. It exits non-zero if anything of this
+   run's remains or a list can't be read to its end.
 
 ### Guards
 
@@ -87,7 +93,12 @@ Before the first write, `record.py` checks that the workspace is visible to the 
 `conformance` in its name. The crawl runs with writes switched off.
 
 Recorded bodies have secret-looking string values (`value`, `content`, `password`, connection
-strings…) replaced with `"<redacted>"`, which keeps their type, so the checks are unaffected.
+strings…) replaced with `"<redacted>"`, which keeps their type, so the checks are unaffected. Log
+lines from `/logs` keep their shape but not their `message`, and a body that isn't JSON is kept
+only as its size and content type. Errors raised by a scenario quote Render's `message` field,
+never a whole body.
+
+`record.py` exits non-zero if any scenario raised, even when its cleanup succeeded.
 
 ## Reading the report
 
@@ -96,7 +107,7 @@ Each operation lands in one class:
 | Class | Meaning | What to do |
 |---|---|---|
 | New drift | Fails even the patched spec | Write a patch, or add a **Client code** row to `docs/api-accommodations.md` |
-| Documented drift | Fails the patched spec, and the doc already handles it with **Client code** | Refresh that row's **Live** date |
+| Documented drift | Fails the patched spec, but only on the statuses a **Client code** row in the doc covers (its API status, `2XX` for a body-shape row, `400` for a parameter row) | Refresh that row's **Live** date |
 | Patch still needed | Fails upstream, passes patched | Refresh the patch's **Live** date |
 | Possibly fixed | Passes upstream, and a patch touches its schemas | See below |
 | Conforms | Passes both; no patch touches it | Nothing |
@@ -108,6 +119,10 @@ anyway. Before deleting a patch, check that the run actually contained the case 
 Which patches touch which operations isn't maintained by hand. `check.py` applies the patches to
 `upstream.json` one at a time, in `Scripts/patch.sh`'s order, and maps each diff to the schemas and
 operations it changed.
+
+`null` is accepted on a property only where a patch removed it from `required`, which is how the
+doc tells clients to read those (section A). A `null` on a property that was already optional
+upstream is still drift.
 
 The bracketed section letters (A–I) follow `docs/api-accommodations.md` and are inferred from the
 kind of validation error, so treat them as a hint.

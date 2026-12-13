@@ -34,7 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib import OUT, Client, GuardError, make_client, now_iso, unwrap, verify_owner  # noqa: E402
-from scenarios import ORDER, run_teardown  # noqa: E402
+from scenarios import ORDER, name, run_teardown  # noqa: E402
 import sweep  # noqa: E402
 
 # list operationId -> (binding name, how to get it from an unwrapped list item).
@@ -191,6 +191,10 @@ class Crawl:
                 if not ids:
                     return "no service or datastore to read logs of"
                 q[n] = ids[:1]
+            elif n == "quantile" and tmpl == "/metrics/http-latency":
+                # Optional in the spec, but Render answers 400 "required parameter [quantile] not
+                # present" without it (2026-12-13).
+                q[n] = 0.95
             elif n == "aggregationMethod" and "task-runs" in tmpl:
                 q[n] = "SUM"
             elif n == "taskRunIds":
@@ -300,11 +304,11 @@ def main() -> int:
             c.writes_allowed = True
             run_teardown(c)
             print("== sweep")
-            left = sweep.sweep(c)
+            left = sweep.sweep(c, name(run_id, ""))
     if failed:
         print(f"scenarios that raised: {', '.join(failed)}")
     print(f"done: {run_dir}")
-    return 1 if left else 0
+    return 1 if failed or left else 0
 
 
 if __name__ == "__main__":

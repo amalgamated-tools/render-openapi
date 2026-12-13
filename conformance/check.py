@@ -124,17 +124,42 @@ def closure(doc: dict, tmpl: str, method: str) -> set[tuple]:
     return out
 
 
-def documented_ops() -> set[str]:
+def documented_ops() -> dict[str, set[str]]:
     """Operations whose row in docs/api-accommodations.md is fixed by **Client code**, as
-    `METHOD /path` with parameter names dropped. The patched spec still fails on these by design, so
-    they're listed apart from new drift. A row fixed by a patch doesn't count: failing the patched
-    spec there is new."""
+    `METHOD /path` (parameter names dropped) -> the statuses the quirk shows up on. The patched spec
+    still fails on these by design, so they're listed apart from new drift, but only on those
+    statuses: any other failure on the same operation is new. A row fixed by a patch doesn't count.
+
+    Which statuses comes from the row's table: the response-body table means success ("2XX"), the
+    status-code table means the code in its API column, and the parameter table means a 400."""
     doc = (ROOT / "docs" / "api-accommodations.md").read_text()
-    out = set()
-    for row in re.findall(r"^\|([^|\n]*)\|[^\n]*\*\*Client code\*\*", doc, re.M):
-        for m, p in re.findall(r"`(GET|PUT|POST|PATCH|DELETE) (/[^`\s]+)", row):
-            out.add(f"{m} {norm(p)}")
-    return out
+    out: dict[str, set[str]] = defaultdict(set)
+    header = ""
+    for line in doc.splitlines():
+        if not line.startswith("|"):
+            header = ""
+            continue
+        cells = [x.strip() for x in line.strip().strip("|").split("|")]
+        if not header:
+            header = " | ".join(cells)
+            continue
+        if "**Client code**" not in line or set(cells[0]) <= set("-: "):
+            continue
+        if header.startswith("Operation | Spec | API"):
+            statuses = set(re.findall(r"\b([1-5]\d\d)\b", cells[2]))
+        elif header.startswith("Operation | Spec says | API returns"):
+            statuses = {"2XX"}
+        elif header.startswith("Operation | Problem"):
+            statuses = {"400"}
+        else:
+            continue
+        for m, p in re.findall(r"`(GET|PUT|POST|PATCH|DELETE) (/[^`\s]+)", cells[0]):
+            out[f"{m} {norm(p)}"] |= statuses
+    return dict(out)
+
+
+def is_documented(statuses: set[str], status: int) -> bool:
+    return str(status) in statuses or (200 <= status < 300 and "2XX" in statuses)
 
 
 def norm(tmpl: str) -> str:
@@ -147,28 +172,44 @@ def esc(s: str) -> str:
     return s.replace("~", "~0").replace("/", "~1")
 
 
-def optional_nulls_allowed(doc: dict) -> dict:
-    """A copy of doc where every optional inline property also accepts null.
+def dropped_required_nullable(patched: dict, upstream: dict) -> dict:
+    """A copy of the patched doc where each property a patch dropped from `required` also accepts null.
 
-    The patches drop a property from `required` without marking it `nullable`, on the grounds that
-    generated decoders read a missing key and a null the same way (docs/api-accommodations.md,
+    The patches drop such a property from `required` without marking it `nullable`, on the grounds
+    that generated decoders read a missing key and a null the same way (docs/api-accommodations.md,
     section A). A JSON Schema validator does tell them apart, so the patched spec is judged with
-    that reading made explicit. Properties that are a bare `$ref` are left alone (`nullable` beside
-    a `$ref` is ignored in OpenAPI 3.0)."""
-    doc = json.loads(json.dumps(doc))
-    stack = [doc]
+    that reading made explicit, for those properties only: a null on a property that was already
+    optional upstream is still drift. Properties that are a bare `$ref` are left alone (`nullable`
+    beside a `$ref` is ignored in OpenAPI 3.0)."""
+    def follow(doc, obj, seen=()):
+        while isinstance(obj, dict) and "$ref" in obj and obj["$ref"] not in seen:
+            seen = (*seen, obj["$ref"])
+            target = doc
+            for part in obj["$ref"].lstrip("#/").split("/"):
+                part = part.replace("~1", "/").replace("~0", "~")
+                target = target[int(part)] if isinstance(target, list) else target[part]
+            obj = target
+        return obj
+
+    doc = json.loads(json.dumps(patched))
+    stack, visited = [(doc, upstream)], set()
     while stack:
-        node = stack.pop()
-        if isinstance(node, dict):
+        node, up = stack.pop()
+        if id(node) in visited:
+            continue
+        visited.add(id(node))
+        up = follow(upstream, up)  # the patches rewrite some $refs, so upstream may still have one here
+        if isinstance(node, dict) and isinstance(up, dict):
             props = node.get("properties")
             if isinstance(props, dict):
-                required = set(node.get("required") or [])
-                for name, sub in props.items():
-                    if name not in required and isinstance(sub, dict) and "$ref" not in sub:
+                dropped = set(up.get("required") or []) - set(node.get("required") or [])
+                for name in dropped:
+                    sub = props.get(name)
+                    if isinstance(sub, dict) and "$ref" not in sub:
                         sub["nullable"] = True
-            stack.extend(node.values())
-        elif isinstance(node, list):
-            stack.extend(node)
+            stack.extend((v, up[k]) for k, v in node.items() if k in up)
+        elif isinstance(node, list) and isinstance(up, list):
+            stack.extend(zip(node, up))
     return doc
 
 
@@ -265,7 +306,7 @@ def main() -> int:
     exchanges = [e for e in exchanges if e.get("template")]
     upstream = json.loads((ROOT / "upstream.json").read_text())
     patched = json.loads((ROOT / "openapi.json").read_text())
-    judges = {"upstream": Judge(upstream), "patched": Judge(optional_nulls_allowed(patched))}
+    judges = {"upstream": Judge(upstream), "patched": Judge(dropped_required_nullable(patched, upstream))}
 
     touched, docs = trace_patches()
     known = documented_ops()
@@ -291,7 +332,8 @@ def main() -> int:
         op["patches"] = sorted(s for s, units in touched.items() if units & reach)
         up_fail = any(x["upstream"] for x in op["exchanges"])
         pa_fail = any(x["patched"] for x in op["exchanges"])
-        documented = f"{method} {norm(tmpl)}" in known
+        quirk = known.get(f"{method} {norm(tmpl)}", set())
+        documented = all(is_documented(quirk, x["status"]) for x in op["exchanges"] if x["patched"])
         refused = all(x["status"] == 403 for x in op["exchanges"])
         op["class"] = ("refused by the key" if refused else "documented drift" if pa_fail and documented else "new drift" if pa_fail else "patch still needed" if up_fail
                        else "possibly fixed" if op["patches"] else "conforms")
