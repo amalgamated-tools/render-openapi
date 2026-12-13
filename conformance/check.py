@@ -41,7 +41,9 @@ from jsonschema.exceptions import best_match
 from openapi_schema_validator import OAS30Validator
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "conformance" / "out"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from runs import latest_recording  # noqa: E402
+
 SECTIONS = {
     "A": "Required fields that come back null or missing",
     "B": "Enum values the API sends but the spec doesn't list",
@@ -133,8 +135,9 @@ def documented_ops() -> dict[str, set[tuple[str, str]]]:
     statuses and of that kind: any other failure on the same operation is new. A row fixed by a
     patch doesn't count. Each entry is (status, kind):
 
-    - the response-body table: ("2XX", "body"), any schema failure on a success. The rows describe
-      the shape in prose, so a different body failure on the same operation still passes as known.
+    - the response-body table: ("2XX", "body"), a schema failure on a success. The rows describe
+      the shape in prose, so a different schema failure on the same operation still passes as
+      known; an undeclared status, an empty body or a non-JSON body doesn't (see is_documented).
     - the status-code table: (code in its API column, "status"), only "status not declared".
     - the parameter table: ("400", "status"), likewise; a malformed 400 body is still new drift."""
     doc = (ROOT / "docs" / "api-accommodations.md").read_text()
@@ -164,12 +167,23 @@ def documented_ops() -> dict[str, set[tuple[str, str]]]:
 
 
 def is_documented(quirks: set[tuple[str, str]], status: int, errors: list[dict]) -> bool:
-    """Whether every one of an exchange's errors is a documented quirk of its operation."""
+    """Whether every one of an exchange's errors is a documented quirk of its operation, each error
+    judged on its own: an undeclared status needs a status quirk for that status, even when the
+    operation also has a body quirk; a schema failure needs a body quirk and a 2xx; an empty or
+    non-JSON body, or an operation the spec lacks, is never covered (the body rows describe JSON)."""
     keys = {str(status)} | ({"2XX"} if 200 <= status < 300 else set())
     kinds = {k for s, k in quirks if s in keys}
-    if "body" in kinds:
-        return True
-    return "status" in kinds and all(e["message"].startswith(f"status {status} not declared") for e in errors)
+    for e in errors:
+        msg = e["message"]
+        if msg.startswith("status ") and " not declared" in msg:
+            ok = "status" in kinds
+        elif e.get("section") == "?" or msg.startswith(("empty body", "non-JSON body")):
+            ok = False
+        else:
+            ok = "body" in kinds
+        if not ok:
+            return False
+    return True
 
 
 def norm(tmpl: str) -> str:
@@ -303,15 +317,8 @@ def section_of(e, leaf) -> str:
 
 # ----------------------------------------------------------------------------------------- report
 
-def latest_run() -> Path:
-    runs = sorted(p for p in OUT.iterdir() if (p / "exchanges.jsonl").exists())
-    if not runs:
-        sys.exit("no recorded runs under conformance/out/")
-    return runs[-1]
-
-
 def main() -> int:
-    run = Path(sys.argv[1]) if len(sys.argv) > 1 else latest_run()
+    run = Path(sys.argv[1]) if len(sys.argv) > 1 else latest_recording()
     exchanges = [json.loads(l) for l in (run / "exchanges.jsonl").read_text().splitlines() if l.strip()]
     exchanges = [e for e in exchanges if e.get("template")]
     upstream = json.loads((ROOT / "upstream.json").read_text())

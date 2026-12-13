@@ -27,7 +27,9 @@ which="${1:-all}"
 case "$which" in all|writes|reads) ;; *) echo "usage: $0 [all|writes|reads]" >&2; exit 2 ;; esac
 
 SDK="$ROOT/../../render/sdk"
-stamp="$(date -u +%Y%m%d-%H%M%S)"
+# The random tail keeps two runs started in the same second from sharing an ID (record.py also
+# refuses a folder that exists).
+stamp="$(date -u +%Y%m%d-%H%M%S)-$(printf %04x $((RANDOM)))"
 runs=()
 status=0
 

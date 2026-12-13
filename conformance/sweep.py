@@ -14,11 +14,12 @@ record.py calls sweep() at the end of every run, limited to that run.
    newest first, if it still exists and is proven to belong to the conformance workspace: its
    `ownerId` (or `owner.id`) matches, or, for kinds that carry no owner (webhooks, registry
    credentials), it appears in the list filtered to that workspace. No owner proof, no delete.
-   A project's environments are deleted with it only if they're ledgered too; a project holding an
-   environment nobody ledgered is left alone.
+   A project (deleting one deletes its environments) goes only if every environment it holds is
+   ledgered; a project holding any other environment is left alone, in this pass and the next.
 2. Resources in the workspace named exactly as this run names things (`conformance-<run-id>-<suffix>`,
    suffixes from scenarios.SUFFIXES) are deleted too: a create that succeeded just before a crash
-   never reached the ledger. Other `conformance-` resources belong to some other run (perhaps one
+   never reached the ledger. A project found this way has no ledgered environments, so it goes
+   only if it has none. Other `conformance-` resources belong to some other run (perhaps one
    still going, or the free database scenarios/postgres.py leaves alone), so they're only listed,
    unless --delete-unledgered is given.
 3. Exits non-zero if anything it set out to delete is still there, whether ledgered (re-read by ID)
@@ -35,7 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import NAME_PREFIX, OUT, Client, ListError, error_message, make_client, verify_owner  # noqa: E402
+from lib import NAME_PREFIX, OUT, Client, ListError, error_message, foreign_environments, make_client, verify_owner  # noqa: E402
 from scenarios import SUFFIXES  # noqa: E402
 
 # (list path, ledger kind). Children before parents: a project's environments go before it.
@@ -70,19 +71,28 @@ class Owned:
         return self._listed[list_path]
 
     def check(self, kind: str, id: str, path: str) -> bool:
-        """Whether the resource at `path` still exists and is the conformance workspace's. Raises
-        ListError when that can't be told: only a 404 means gone."""
+        """Whether the resource at `path` still exists and is the conformance workspace's. False
+        means gone (a 404) or proven foreign (another owner, or absent from the workspace's list).
+        Raises ListError when it can't be told: any other status, a body that isn't the resource
+        asked for, an environment with no project."""
         resp = self.c.request("get", path, record=False)
         if resp.status_code == 404:
             return False
         if resp.status_code != 200:
             raise ListError(f"GET {path} -> {resp.status_code}: {error_message(resp)}")
-        body = resp.json()
+        try:
+            body = resp.json()
+        except ValueError as exc:
+            raise ListError(f"GET {path}: invalid JSON") from exc
         if not isinstance(body, dict):
-            return False
+            raise ListError(f"GET {path}: expected an object, got {type(body).__name__}")
+        if body.get("id") != id:
+            raise ListError(f"GET {path}: answered with {body.get('id')!r}, not {id}")
         if kind == "environment":
             pid = body.get("projectId")
-            return bool(pid) and self.check("project", pid, f"/projects/{pid}")
+            if not isinstance(pid, str) or not pid:
+                raise ListError(f"GET {path}: environment has no projectId")
+            return self.check("project", pid, f"/projects/{pid}")
         owner = _owner_of(body)
         if owner is not None:
             return owner == self.c.owner
@@ -109,20 +119,15 @@ def _leftovers(c: Client, prefix: str | None) -> list[tuple[str, str, str]]:
     return out
 
 
-def _delete_project(c: Client, pid: str, adopt_envs: bool) -> bool:
-    """Delete the project's environments, then the project. Without adopt_envs only ledgered
-    environments go, and a project with any other environment is kept. Returns whether it deleted."""
-    envs = [e for e in c.list_all("/environments", {"projectId": [pid]}) if isinstance(e, dict) and e.get("id")]
-    strangers = [e for e in envs if e["id"] not in c.ledger.ids]
-    if strangers and not adopt_envs:
-        print(f"  keeping project {pid}: environment(s) {', '.join(e['id'] for e in strangers)} "
-              "weren't created by a conformance run")
+def _delete_project(c: Client, pid: str) -> bool:
+    """Delete the project, which takes its environments with it, only if every environment is
+    ledgered. A project holding any other environment is kept: no pass adopts environments just
+    because their project's name matches. Returns whether it deleted."""
+    strangers = foreign_environments(c, pid)
+    if strangers:
+        print(f"  keeping project {pid}: environment(s) {', '.join(strangers)} weren't created by a conformance run")
         return False
-    print(f"  deleting project {pid} and its {len(envs)} environment(s)")
-    for env in envs:
-        if env["id"] not in c.ledger.ids:
-            c.ledger.add(env["id"], "environment", f"/environments/{env['id']}", env.get("name"))
-        c.request("delete", f"/environments/{env['id']}", record=False)
+    print(f"  deleting project {pid}")
     c.request("delete", f"/projects/{pid}", record=False)
     return True
 
@@ -158,7 +163,7 @@ def _sweep(c: Client, prefix: str, extra_ledgers: list[Path], delete_unledgered:
             continue
         if e["kind"] == "project":
             # Deleted or not, it's re-read below: a project kept for a stranger environment counts as left.
-            _delete_project(c, e["id"], adopt_envs=False)
+            _delete_project(c, e["id"])
         else:
             print(f"  deleting {e['kind']} {e['id']} {e.get('name') or ''}")
             c.request("delete", e["delete"], record=False)
@@ -167,10 +172,14 @@ def _sweep(c: Client, prefix: str, extra_ledgers: list[Path], delete_unledgered:
     target = None if delete_unledgered else prefix
     if target is not None or delete_unledgered:
         for kind, id, name in _leftovers(c, target):
+            if id in done:
+                continue  # the ledger pass already decided; a project it kept stays kept
             print(f"  deleting leftover {kind} {id} {name}")
             c.ledger.add(id, kind, f"{LIST_PATH[kind]}/{id}", name)
             if kind == "project":
-                _delete_project(c, id, adopt_envs=True)
+                # Its environments aren't ledgered (they would be if the project were), so this
+                # keeps it unless it has none. It's then reported as left for a person to judge.
+                _delete_project(c, id)
             else:
                 c.request("delete", c.ledger.entries[-1]["delete"], record=False)
 

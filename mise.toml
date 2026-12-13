@@ -5,3 +5,7 @@ _.file = ".env"
 [tasks.conformance]
 description = "Record and check the conformance workspace, then the read-only one (keys from .env)"
 run = "conformance/run.sh"
+
+[tasks.conformance-test]
+description = "Offline tests for the conformance harness (no network, no keys)"
+run = "conformance/test.sh"

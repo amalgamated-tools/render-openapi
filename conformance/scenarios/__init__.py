@@ -16,7 +16,7 @@ import time
 import traceback
 from typing import Any, Callable
 
-from lib import error_message
+from lib import ListError, error_message, foreign_environments
 
 # Order matters only for readability of the exchange log; each scenario is self-contained.
 ORDER = ["env_groups", "webhooks", "projects", "registry_credentials", "static_site", "key_value", "postgres"]
@@ -56,6 +56,23 @@ def later(c, fn: Callable[[], Any]) -> None:
 def delete(c, path: str) -> None:
     """Delete at teardown, tolerating a resource that's already gone."""
     later(c, lambda: _delete_now(c, path))
+
+
+def delete_project(c, pid: str) -> None:
+    """Delete a project at teardown, unless it then holds an environment this run didn't create.
+    Deleting a project deletes its environments, so the check runs just before the DELETE, not when
+    the scenario queued it. A kept project is ledgered, so the sweep reports it as left over."""
+    def run():
+        try:
+            strangers = foreign_environments(c, pid)
+        except ListError as e:
+            print(f"    keeping project {pid}: couldn't list its environments: {e}")
+            return
+        if strangers:
+            print(f"    keeping project {pid}: environment(s) {', '.join(strangers)} weren't created by this run")
+            return
+        _delete_now(c, f"/projects/{pid}")
+    later(c, run)
 
 
 def _delete_now(c, path: str) -> None:

@@ -26,6 +26,7 @@ import argparse
 import importlib
 import json
 import re
+import secrets
 import sys
 import traceback
 from datetime import datetime, timezone
@@ -33,7 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import OUT, Client, GuardError, die, make_client, now_iso, unwrap, verify_owner  # noqa: E402
+from lib import OUT, Client, GuardError, die, make_client, now_iso, reserve_run_dir, unwrap, verify_owner  # noqa: E402
 from scenarios import ORDER, SUFFIXES, name, run_teardown  # noqa: E402
 import sweep  # noqa: E402
 
@@ -281,18 +282,19 @@ def main() -> int:
     ap.add_argument("--no-crawl", action="store_true")
     ap.add_argument("--reader", action="store_true",
                     help="crawl the read-only workspace (RENDER_READ_API_KEY, RENDER_READ_OWNER); implies --reads-only")
-    ap.add_argument("--run-id", help="name of the output folder (default: the UTC time)")
+    ap.add_argument("--run-id", help="name of the output folder (default: the UTC time and a random tail)")
     args = ap.parse_args()
     if args.reader:
         args.reads_only = True
 
-    run_id = args.run_id or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    # The random tail keeps two runs started in the same second (or from two checkouts aimed at
+    # the same workspace) from picking the same ID and so the same resource names.
+    run_id = args.run_id or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2)
     check_run_id(run_id)
     run_dir = OUT / run_id
-    if run_dir.exists():
-        # A reused ID would share a ledger and resource names with the earlier run, and the sweep
-        # would treat that run's leftovers as this one's.
-        die(f"{run_dir} already exists; pick another --run-id")
+    # A reused ID would share a ledger and resource names with the earlier run, and the sweep would
+    # treat that run's leftovers as this one's; reserving the folder atomically rules that out.
+    reserve_run_dir(run_dir, {"runId": run_id, "started": now_iso(), "readsOnly": args.reads_only})
     c = make_client(run_dir, reader=args.reader)
     print(f"run {run_id} -> {run_dir}")
 

@@ -1,7 +1,7 @@
 """Projects and environments: create a project with one environment, add a second, move an env group
 into it and back out, rename both, delete in reverse
 (after the crawl, like every scenario's deletes)."""
-from . import delete, later, name, try_step
+from . import delete, delete_project, later, name, try_step
 
 
 def run(c, run_id):
@@ -38,4 +38,4 @@ def run(c, run_id):
     finally:
         if evg:
             delete(c, f"/env-groups/{evg}")
-        delete(c, f"/projects/{pid}")
+        delete_project(c, pid)

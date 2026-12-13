@@ -28,7 +28,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "conformance" / "out"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from runs import latest_recording  # noqa: E402
 
 
 def module_index(sdk_python: Path) -> dict[tuple[str, str], str]:
@@ -61,7 +62,7 @@ def main() -> int:
         import httpx  # older SDK checkouts
     from render.public_api.client import Client
 
-    run = Path(args.run) if args.run else sorted(p for p in OUT.iterdir() if (p / "exchanges.jsonl").exists())[-1]
+    run = Path(args.run) if args.run else latest_recording()
     index = module_index(sdk_python)
     client = Client(base_url="https://api.render.com/v1", raise_on_unexpected_status=True)
 

@@ -18,8 +18,7 @@ from typing import Any
 
 import httpx
 
-ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "conformance" / "out"
+from runs import OUT, ROOT, RUN_MARKER, latest_recording, recordings  # noqa: F401  (re-exported)
 DEFAULT_BASE_URL = "https://api.render.com/v1"
 
 # Every name the harness creates starts with this, so the sweep can find leftovers from crashed runs.
@@ -296,8 +295,8 @@ class Client:
                 body = resp.json()
             except ValueError as exc:
                 raise ListError(f"GET {path} page {page + 1}: invalid JSON") from exc
-            if body is None:
-                return items  # a null body is how some lists say "empty" (docs/api-accommodations.md)
+            # Some lists say "empty" with null (docs/api-accommodations.md), but none this is used
+            # for: the sweep's inventories and ownership lists. There a null could hide what's left.
             if not isinstance(body, list):
                 raise ListError(f"GET {path} page {page + 1}: expected a list, got {type(body).__name__}")
             items += [unwrap(x) for x in body]
@@ -305,6 +304,33 @@ class Client:
             if not cursor or len(body) < limit:
                 return items
         raise ListError(f"GET {path}: more than {max_pages} pages of {limit}")
+
+
+def foreign_environments(c: Client, pid: str) -> list[str]:
+    """IDs of the project's environments no ledger this client has loaded lists. Deleting a project
+    deletes its environments, so a project with any of these must be kept. Raises ListError if the
+    list can't be read or holds an entry it can't judge: that is never "no strangers"."""
+    out = []
+    for e in c.list_all("/environments", {"projectId": [pid]}):
+        if not (isinstance(e, dict) and isinstance(e.get("id"), str) and e["id"]):
+            raise ListError(f"GET /environments?projectId={pid}: an entry with no ID ({type(e).__name__})")
+        if e.get("projectId") not in (None, pid):
+            raise ListError(f"GET /environments?projectId={pid}: {e['id']} is in project {e['projectId']}")
+        if e["id"] not in c.ledger.ids:
+            out.append(e["id"])
+    return out
+
+
+def reserve_run_dir(run_dir: Path, meta: dict) -> None:
+    """Create a recording's folder, failing if it exists: two runs sharing one would share a
+    ledger, resource names and cleanup. mkdir without exist_ok is atomic, so of two runs racing for
+    the same ID exactly one wins. The marker tells recordings apart from sweep folders."""
+    run_dir.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        run_dir.mkdir()
+    except FileExistsError:
+        die(f"{run_dir} already exists; pick another --run-id")
+    (run_dir / RUN_MARKER).write_text(json.dumps(meta, indent=2) + "\n")
 
 
 def verify_owner(client: Client) -> dict:

@@ -78,12 +78,21 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
 4. **Sweep**: deletes everything in the ledger that is shown to be in the conformance workspace
    (its owner ID matches, or it's in the list filtered to that workspace), then anything named
    exactly as this run names things (`conformance-<run-id>-<suffix>`, suffixes from
-   `scenarios.SUFFIXES`), which catches a create that never reached the ledger. A project goes
-   with its environments only if they're all ledgered. Other `conformance-*` resources, such as
-   another run's or the free database the Postgres scenario leaves alone, are listed, not deleted.
-   It exits non-zero if anything it deleted is still there (ledgered resources are re-read by ID),
-   or a list or ownership lookup fails. `record.py` refuses a run ID that already has a folder, or
-   that ends in a suffix's first word (`-prj`), so two runs never share names.
+   `scenarios.SUFFIXES`), which catches a create that never reached the ledger. Deleting a project
+   deletes its environments, so a project goes only if every environment in it is ledgered, in
+   both passes and in the scenario's own teardown (checked just before the `DELETE`). A project
+   found only by name has no ledgered environments, so it's kept unless it has none. Other
+   `conformance-*` resources, such as another run's or the free database the Postgres scenario
+   leaves alone, are listed, not deleted. It exits non-zero if anything it set out to delete is
+   still there (ledgered resources are re-read by ID), or if a list or ownership lookup fails or
+   returns something it can't judge (a `null` list, a body that isn't the resource asked for, an
+   environment with no project): only a 404 counts as gone.
+
+`record.py` reserves `out/<run-id>/` atomically and refuses a run ID that already has a folder,
+or that ends in a suffix's first word (`-prj`), so two runs never share names. The default ID,
+and the one `run.sh` makes, ends in a random tail, so runs started in the same second differ. Each
+recording gets a `run.json`; `check.py` and `replay_python.py` with no argument take the latest
+recording by its start time, never a `sweep-…` folder.
 
 ### Guards
 
@@ -104,6 +113,9 @@ never a whole body.
 
 `record.py` exits non-zero if any scenario raised, even when its cleanup succeeded.
 
+`conformance/test.sh` (or `mise run conformance-test`, also run in CI) tests the sweep, teardown,
+write guard, run isolation and drift classification offline, against a fake API.
+
 ## Reading the report
 
 Each operation lands in one class:
@@ -111,7 +123,7 @@ Each operation lands in one class:
 | Class | Meaning | What to do |
 |---|---|---|
 | New drift | Fails even the patched spec | Write a patch, or add a **Client code** row to `docs/api-accommodations.md` |
-| Documented drift | Fails the patched spec, but only as a **Client code** row in the doc describes: any body failure on a success for a body-shape row, and only "status not declared" on the row's status (a status row) or on 400 (a parameter row) | Refresh that row's **Live** date |
+| Documented drift | Fails the patched spec, but only as a **Client code** row in the doc describes, each error judged on its own: a schema failure on a success for a body-shape row; "status not declared" only on a status row's status, or on 400 for a parameter row. An empty or non-JSON body is never documented | Refresh that row's **Live** date |
 | Patch still needed | Fails upstream, passes patched | Refresh the patch's **Live** date |
 | Possibly fixed | Passes upstream, and a patch touches its schemas | See below |
 | Conforms | Passes both; no patch touches it | Nothing |
