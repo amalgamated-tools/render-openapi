@@ -757,3 +757,210 @@ def test_judge_follows_a_path_item_ref():
             "contentType": "application/json"}
     assert j.judge(good) == []
     assert j.judge(good | {"body": {"id": 1}})  # the referenced schema is applied
+
+
+# ------------------------------------------------------------------------------- disk_restore
+
+from scenarios import disk_restore  # noqa: E402
+
+
+class KeptRender:
+    """Just enough of Render for disk_restore: the kept service, its disk and its snapshots."""
+
+    def __init__(self, svc: dict | None = None, snaps: list | None = None, suspend_works: bool = True):
+        self.svc = svc
+        self.disk = {"id": KEPT_DSK, "name": lib.KEPT_NAME, "mountPath": disk_restore.MOUNT, "serviceId": KEPT_SRV}
+        self.snaps = snaps or []
+        self.suspend_works = suspend_works
+        self.override: dict[tuple[str, str], tuple[int, object]] = {}
+        self.writes: list[tuple[str, str]] = []
+
+    def handle(self, req: httpx.Request) -> httpx.Response:
+        path = req.url.path.removeprefix("/v1")
+        if (req.method, path) in self.override:
+            status, body = self.override[(req.method, path)]
+            return httpx.Response(status, json=body)
+        if req.method != "GET":
+            self.writes.append((req.method, path))
+        if (req.method, path) == ("GET", "/services"):
+            return httpx.Response(200, json=[{"cursor": "c", "service": self.svc}] if self.svc else [])
+        if (req.method, path) == ("POST", "/services"):
+            self.svc = kept_service(suspended="not_suspended")
+            return httpx.Response(201, json={"service": self.svc, "deployId": "dep-keptkeptkeptkeptkept"})
+        if (req.method, path) == ("GET", "/disks"):
+            return httpx.Response(200, json=[{"cursor": "c", "disk": self.disk}])
+        if (req.method, path) == ("GET", f"/disks/{KEPT_DSK}/snapshots"):
+            return httpx.Response(200, json=self.snaps)
+        if (req.method, path) == ("POST", f"/services/{KEPT_SRV}/suspend"):
+            if self.suspend_works:
+                self.svc["suspended"] = "suspended"
+            return httpx.Response(202)
+        if (req.method, path) == ("POST", f"/services/{KEPT_SRV}/resume"):
+            self.svc["suspended"] = "not_suspended"
+            return httpx.Response(202)
+        if (req.method, path) == ("GET", f"/services/{KEPT_SRV}"):
+            return httpx.Response(200, json=self.svc)
+        if path.endswith("/deploys"):
+            return httpx.Response(200, json=[])
+        return httpx.Response(200, json={"status": "live"})
+
+
+def kept_service(**over) -> dict:
+    return {"id": KEPT_SRV, "name": lib.KEPT_NAME, "ownerId": OWN, "type": "web_service",
+            "imagePath": disk_restore.IMAGE, "suspended": "suspended"} | over
+
+
+@pytest.fixture
+def kept_client(tmp_path, monkeypatch):
+    clock = iter(range(0, 10**6, 5))
+    monkeypatch.setattr(scenarios.time, "time", lambda: next(clock))
+    monkeypatch.setattr(scenarios.time, "sleep", lambda s: None)
+
+    def make(fake: KeptRender) -> lib.Client:
+        c = client(tmp_path, FakeRender({}))
+        c._http = httpx.Client(base_url=lib.DEFAULT_BASE_URL, transport=httpx.MockTransport(fake.handle))
+        c.paid = True
+        return c
+    return make
+
+
+@pytest.mark.parametrize("status,body", [(503, {"message": "down"}), (200, None), (200, {"not": "a list"})])
+def test_kept_service_list_failure_does_not_create_another(kept_client, status, body):
+    fake = KeptRender()
+    fake.override[("GET", "/services")] = (status, body)
+    with pytest.raises(lib.ListError):
+        disk_restore.run(kept_client(fake), RUN)
+    assert fake.writes == []
+
+
+@pytest.mark.parametrize("over", [{"imagePath": "docker.io/someone/real-app"}, {"type": "private_service"}])
+def test_same_name_service_that_isnt_the_kept_one_gets_no_writes(kept_client, over):
+    fake = KeptRender(kept_service(**over))
+    with pytest.raises(RuntimeError, match="isn't the kept service"):
+        disk_restore.run(kept_client(fake), RUN)
+    assert fake.writes == []
+
+
+def test_kept_disk_must_be_the_one_the_scenario_creates(kept_client):
+    fake = KeptRender(kept_service())
+    fake.disk["mountPath"] = "/var/data"
+    with pytest.raises(RuntimeError, match="isn't the one"):
+        disk_restore.run(kept_client(fake), RUN)
+    assert ("POST", f"/disks/{KEPT_DSK}/snapshots/restore") not in fake.writes
+
+
+def test_running_kept_service_with_no_snapshots_is_suspended(kept_client):
+    fake = KeptRender(kept_service(suspended="not_suspended"))
+    disk_restore.run(kept_client(fake), RUN)
+    assert fake.writes == [("POST", f"/services/{KEPT_SRV}/suspend")]
+    assert fake.svc["suspended"] == "suspended"
+
+
+def test_failed_snapshot_list_raises_and_still_suspends(kept_client):
+    fake = KeptRender(kept_service(suspended="not_suspended"))
+    fake.override[("GET", f"/disks/{KEPT_DSK}/snapshots")] = (500, {"message": "boom"})
+    with pytest.raises(RuntimeError, match="500"):
+        disk_restore.run(kept_client(fake), RUN)
+    assert fake.svc["suspended"] == "suspended"
+
+
+def test_restore_runs_and_ends_suspended(kept_client):
+    fake = KeptRender(kept_service(), snaps=[{"snapshotKey": "old", "createdAt": "2026-12-12T00:00:00Z"},
+                                             {"snapshotKey": "new", "createdAt": "2026-12-13T00:00:00Z"}])
+    disk_restore.run(kept_client(fake), RUN)
+    assert fake.writes == [("POST", f"/services/{KEPT_SRV}/resume"),
+                           ("POST", f"/disks/{KEPT_DSK}/snapshots/restore"),
+                           ("POST", f"/services/{KEPT_SRV}/suspend")]
+    assert fake.svc["suspended"] == "suspended"
+
+
+def test_create_suspends_even_when_the_deploy_wait_fails(kept_client, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("network gone")
+    monkeypatch.setattr(disk_restore, "settle_deploys", boom)
+    fake = KeptRender()
+    with pytest.raises(RuntimeError, match="network gone"):
+        disk_restore.run(kept_client(fake), RUN)
+    assert fake.writes[-1] == ("POST", f"/services/{KEPT_SRV}/suspend")
+    assert fake.svc["suspended"] == "suspended"
+
+
+def test_suspend_that_does_not_take_fails_loudly(kept_client):
+    fake = KeptRender(kept_service(suspended="not_suspended"), suspend_works=False)
+    with pytest.raises(RuntimeError, match="did not suspend"):
+        disk_restore.run(kept_client(fake), RUN)
+
+
+# --------------------------------------------------------------- guard shapes, sweep, spec, pages
+
+@pytest.mark.parametrize("where", ["body", "query"])
+def test_tuple_of_foreign_ids_is_refused(tmp_path, where):
+    ledger = lib.Ledger(tmp_path / "ledger.jsonl")
+    ledger.add(ENV_MINE, "environment", f"/environments/{ENV_MINE}", "x")
+    src = {"resourceIds": (ENV_FOREIGN,)}
+    with pytest.raises(lib.GuardError, match=ENV_FOREIGN):
+        lib.check_write("delete", f"/environments/{ENV_MINE}/resources", src if where == "body" else None,
+                        OWN, ledger, params=src if where == "query" else None)
+
+
+@pytest.mark.parametrize("value", [{"id": ENV_FOREIGN}, 7, [ENV_FOREIGN, 7], [""], {ENV_FOREIGN}])
+def test_id_field_of_unknown_shape_is_refused(tmp_path, value):
+    ledger = lib.Ledger(tmp_path / "ledger.jsonl")
+    ledger.add(ENV_MINE, "environment", f"/environments/{ENV_MINE}", "x")
+    with pytest.raises(lib.GuardError, match="resourceIds"):
+        lib.check_write("post", f"/environments/{ENV_MINE}/resources", {"resourceIds": value}, OWN, ledger)
+
+
+def test_tuple_ids_reach_the_wire_only_when_ledgered(tmp_path):
+    fake = FakeRender({})
+    sent = []
+    fake.handle = lambda req: sent.append(str(req.url)) or httpx.Response(204)
+    c = client(tmp_path, fake, [(ENV_MINE, "environment", f"/environments/{ENV_MINE}")])
+    with pytest.raises(lib.GuardError):
+        c.request("delete", f"/environments/{ENV_MINE}/resources", params={"resourceIds": (ENV_FOREIGN,)})
+    assert sent == []
+
+
+def test_sweep_refuses_an_empty_run_id(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["sweep.py", "--run-id", ""])
+    monkeypatch.setattr(sweep, "make_client", lambda *a, **k: pytest.fail("reached the network"))
+    assert sweep.main() == 2
+    (tmp_path / "run-a").mkdir()
+    lib.Ledger(tmp_path / "run-a" / "ledger.jsonl").add("srv-a", "service", "/services/srv-a", "x")
+    assert sweep.ledgers_to_load(tmp_path, "", tmp_path / "sweep-now") == []
+
+
+REF_DOC = {
+    "openapi": "3.0.3", "info": {"title": "t", "version": "1"},
+    "paths": {"/a/{aId}": {"$ref": "#/x-items/a"}},
+    "x-items": {"a": {
+        "parameters": [{"name": "aId", "in": "path", "required": True, "schema": {"type": "string"}}],
+        "get": {"operationId": "getA", "parameters": [{"name": "q", "in": "query", "schema": {"type": "string"}}],
+                "responses": {"200": {"description": "ok"}}}}},
+}
+
+
+def test_spec_indexes_operations_behind_a_path_item_ref(tmp_path):
+    p = tmp_path / "spec.json"
+    p.write_text(json.dumps(REF_DOC))
+    spec = lib.Spec(p)
+    assert spec.template("get", "/a/x1") == "/a/{aId}"
+    assert spec.operation_id("get", "/a/{aId}") == "getA"
+    assert {(q["in"], q["name"]) for q in spec.parameters("get", "/a/{aId}")} == {("path", "aId"), ("query", "q")}
+
+
+def test_check_closure_and_unexercised_follow_a_path_item_ref():
+    assert ("op", "/a/{aId}", "get") in check.closure(REF_DOC, "/a/{aId}", "get")
+    assert "get" in check.path_item(REF_DOC, "/a/{aId}")
+
+
+def test_every_page_of_a_list_is_recorded(tmp_path):
+    fake = FakeRender({})
+    pages = iter([[{"cursor": "p1", "item": {"id": "a"}}, {"cursor": "p2", "item": {"id": "b"}}],
+                  [{"cursor": "p3", "item": {"id": "c"}}]])
+    fake.handle = lambda req: httpx.Response(200, json=next(pages))
+    c = client(tmp_path, fake)
+    assert [x["id"] for x in c.list_all("/services", limit=2)] == ["a", "b", "c"]
+    c._exchanges.close()
+    lines = (tmp_path / "exchanges.jsonl").read_text().splitlines()
+    assert len(lines) == 2

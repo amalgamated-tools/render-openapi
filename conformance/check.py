@@ -38,6 +38,7 @@ import sys
 import tempfile
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 from jsonschema.exceptions import best_match
 from openapi_schema_validator import OAS30Validator
@@ -106,11 +107,22 @@ def trace_patches() -> tuple[dict[str, set[tuple]], list[dict]]:
     return touched, docs
 
 
+def path_item(doc: dict, tmpl: str) -> dict:
+    """The path item for tmpl, following local $refs to wherever it's declared."""
+    item = doc["paths"].get(tmpl, {})
+    while isinstance(item, dict) and isinstance(item.get("$ref"), str) and item["$ref"].startswith("#/"):
+        node: Any = doc
+        for part in item["$ref"][2:].split("/"):
+            node = node.get(part.replace("~1", "/").replace("~0", "~"), {}) if isinstance(node, dict) else {}
+        item = node
+    return item if isinstance(item, dict) else {}
+
+
 def closure(doc: dict, tmpl: str, method: str) -> set[tuple]:
     """The operation itself plus every component its definition reaches through $ref. Only this
     method and the path's shared parameters are walked: a sibling method's schemas aren't reachable."""
     out = {("op", tmpl, method), ("op", tmpl, "*")}
-    item = doc["paths"].get(tmpl, {})
+    item = path_item(doc, tmpl)
     stack = [item.get(method, {}), item.get("parameters", [])]
     seen = set()
     while stack:
@@ -405,8 +417,8 @@ def main() -> int:
 
     crawl = json.loads((run / "crawl.json").read_text()) if (run / "crawl.json").exists() else {}
     unexercised = {}
-    for (tmpl, item) in patched["paths"].items():
-        for m, o in item.items():
+    for tmpl in patched["paths"]:
+        for m, o in path_item(patched, tmpl).items():
             if isinstance(o, dict) and "operationId" in o and f"{m.upper()} {tmpl}" not in by_op:
                 unexercised[f"{m.upper()} {tmpl}"] = crawl.get(o["operationId"], "no scenario calls it" if m != "get" else "not reached")
 

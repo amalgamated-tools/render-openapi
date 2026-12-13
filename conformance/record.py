@@ -15,8 +15,9 @@ workspaces from .env.
 2. Runs the write scenarios in conformance/scenarios/, each of which cleans up after itself.
 3. Crawls every GET in openapi.json: operations without path parameters first, then any operation
    whose path parameters the earlier responses supplied, up to --samples IDs each.
-4. Sweeps: deletes anything in the ledger, then anything named conformance-* in the conformance
-   workspace. Exits non-zero if anything is left.
+4. Sweeps this run's ledgered resources, and reports (without deleting) unledgered resources named
+   as this run names things. Exits non-zero if anything is left. To recover a killed run, or to
+   delete unledgered leftovers, use sweep.py (see the README).
 
 Output goes to conformance/out/<run-id>/: exchanges.jsonl, ledger.jsonl, crawl.json.
 """

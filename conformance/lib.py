@@ -91,6 +91,7 @@ class Spec:
         self.ops: dict[tuple[str, str], dict] = {}
         self._matchers: list[tuple[re.Pattern, str]] = []
         for tmpl, item in self.doc["paths"].items():
+            item = self.deref(item)
             for method, op in item.items():
                 if method in ("get", "put", "post", "patch", "delete"):
                     self.ops[(method, tmpl)] = op
@@ -119,7 +120,8 @@ class Spec:
 
     def parameters(self, method: str, tmpl: str) -> list[dict]:
         merged: dict[tuple[str, str], dict] = {}
-        for p in self.doc["paths"][tmpl].get("parameters", []) + self.ops[(method, tmpl)].get("parameters", []):
+        item = self.deref(self.doc["paths"][tmpl])
+        for p in item.get("parameters", []) + self.ops[(method, tmpl)].get("parameters", []):
             p = self.deref(p)
             merged[(p["in"], p["name"])] = p
         return list(merged.values())
@@ -210,7 +212,14 @@ def _ids_in(src: Any) -> list[tuple[str, str]]:
     out = []
     for k in ID_FIELDS:
         v = src.get(k)
-        out += [(k, i) for i in ([v] if isinstance(v, str) else v if isinstance(v, list) else [])]
+        if v is None:
+            continue
+        # httpx and json send tuples like lists, so both are checked; any other shape is refused
+        # rather than skipped, since skipping it would let an unchecked ID through.
+        values = [v] if isinstance(v, str) else v
+        if not isinstance(values, (list, tuple)) or not all(isinstance(i, str) and i for i in values):
+            raise GuardError(f"{k} must be a resource ID or a list of them, not {v!r}")
+        out += [(k, i) for i in values]
     for nested in ("deploy", "serviceDetails"):
         out += [(f"{nested}.{k}", i) for k, i in _ids_in(src.get(nested))]
     return out
@@ -414,9 +423,8 @@ class Client:
         return resp.json() if resp.content else None
 
     def list_all(self, path: str, params: dict | None = None, limit: int = 100, max_pages: int = 20) -> list:
-        """Follow cursors; returns unwrapped items. Not recorded beyond the first page: this
-        gathers lists for the sweep and ownership checks, not conformance. The crawl records the
-        list operations themselves, and later pages are rare at 100 items a page.
+        """Follow cursors; returns unwrapped items. Every page is recorded, so later pages are
+        checked against the spec too.
 
         Raises ListError rather than return a partial list: the sweep reads an empty list as
         "nothing left", so a failed page must not look like the end of the list."""
@@ -425,7 +433,7 @@ class Client:
             q = dict(params or {}, limit=limit)
             if cursor:
                 q["cursor"] = cursor
-            resp = self.request("get", path, params=q, record=page == 0)
+            resp = self.request("get", path, params=q)
             if resp.status_code != 200:
                 raise ListError(f"GET {path} page {page + 1} -> {resp.status_code}: {error_message(resp)}")
             if not resp.content:

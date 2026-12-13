@@ -250,7 +250,7 @@ def _sweep(c: Client, prefix: str, extra_ledgers: list[Path], delete_unledgered:
 def ledgers_to_load(out: Path, run_id: str | None, own_dir: Path) -> list[Path]:
     """With a run ID, only that run's ledger: recovering one run must not delete another's ledgered
     resources, which may still be in use. With none, every run's."""
-    if run_id:
+    if run_id is not None:
         return [p for p in [out / run_id / "ledger.jsonl"] if p.exists()]
     return [p for p in out.glob("*/ledger.jsonl") if p.parent != own_dir]
 
@@ -261,7 +261,9 @@ def main() -> int:
                     help="also delete conformance- resources that no ledger lists")
     ap.add_argument("--run-id", help="also delete unledgered resources named exactly as this run names things")
     args = ap.parse_args()
-    if args.run_id and (problem := run_id_problem(args.run_id)):
+    # `is not None`, not truthiness: an empty --run-id (say, from an unset shell variable) must be
+    # refused, not read as "no run ID", which loads every run's ledger.
+    if args.run_id is not None and (problem := run_id_problem(args.run_id)):
         print(problem, file=sys.stderr)
         return 2
     run_dir = OUT / ("sweep-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S"))

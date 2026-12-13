@@ -27,13 +27,56 @@ MOUNT = "/var/conformance"
 
 
 def _find(c) -> dict | None:
-    resp = c.request("get", "/services", params={"name": KEPT_NAME, "ownerId": c.owner, "limit": 20})
-    rows = resp.json() if resp.status_code == 200 else None
-    found = [r.get("service", r) for r in rows or [] if isinstance(r, dict)]
-    found = [s for s in found if s.get("name") == KEPT_NAME and s.get("ownerId") == c.owner]
+    """The kept service, or None if the workspace provably has none. A failed or malformed list
+    raises (ListError) rather than read as "none", which would create a second paid service."""
+    found = [s for s in c.list_all("/services", {"name": KEPT_NAME, "ownerId": c.owner})
+             if isinstance(s, dict) and s.get("name") == KEPT_NAME]
     if len(found) > 1:
         raise RuntimeError(f"{len(found)} services named {KEPT_NAME}; delete the extras by hand")
-    return found[0] if found else None
+    if not found:
+        return None
+    svc = found[0]
+    # A name alone isn't enough to let a run restore onto it: it must also be the service this
+    # scenario creates, so a different service that happens to share the name is left alone.
+    if svc.get("ownerId") != c.owner or svc.get("type") != "web_service" or svc.get("imagePath") != IMAGE:
+        raise RuntimeError(f"{svc.get('id')} is named {KEPT_NAME} but isn't the kept service this "
+                           "scenario creates; rename or delete it by hand")
+    return svc
+
+
+def _disk(c, sid: str) -> dict:
+    disks = [d for d in c.list_all("/disks", {"serviceId": sid, "ownerId": c.owner})
+             if isinstance(d, dict) and d.get("serviceId") == sid]
+    if len(disks) != 1:
+        raise RuntimeError(f"kept service {sid} has {len(disks)} disks, not 1; delete it by hand and "
+                           "rerun to recreate it")
+    disk = disks[0]
+    if disk.get("name") != KEPT_NAME or disk.get("mountPath") != MOUNT or not disk.get("id"):
+        raise RuntimeError(f"kept service {sid}'s disk isn't the one this scenario creates "
+                           f"(name {disk.get('name')!r}, mount {disk.get('mountPath')!r})")
+    return disk
+
+
+def _snapshots(c, did: str) -> list[dict]:
+    listed = c.ok("get", f"/disks/{did}/snapshots")
+    if listed is None:
+        return []
+    if not isinstance(listed, list):
+        raise RuntimeError(f"GET /disks/{did}/snapshots: expected a list, got {type(listed).__name__}")
+    return [s for s in listed if isinstance(s, dict) and s.get("snapshotKey")]
+
+
+def _suspend(c, sid: str) -> None:
+    """Suspend and confirm it took: the kept service is outside the ledger and the sweep, so if it
+    is left running nothing else will stop it."""
+    base = f"/services/{sid}"
+    if (c.ok("get", base) or {}).get("suspended") != "suspended":
+        c.ok("post", f"{base}/suspend")
+        body = wait_for(c, base, "suspended", {"suspended"}, timeout=180, every=10)
+        if (body or {}).get("suspended") != "suspended":
+            raise RuntimeError(f"kept service {sid} did not suspend; suspend it in the dashboard, "
+                               "or it bills until someone does")
+    print(f"    kept service {sid} is suspended")
 
 
 def _create(c) -> None:
@@ -47,10 +90,12 @@ def _create(c) -> None:
     sid = svc["id"]
     c.kept.add(sid)
     print(f"    created kept service {sid}; its first snapshot should be ready in about a day")
-    if created.get("deployId"):
-        wait_for(c, f"/services/{sid}/deploys/{created['deployId']}", "status", DEPLOY_DONE, timeout=600)
-    settle_deploys(c, f"/services/{sid}")
-    c.request("post", f"/services/{sid}/suspend")
+    try:
+        if created.get("deployId"):
+            wait_for(c, f"/services/{sid}/deploys/{created['deployId']}", "status", DEPLOY_DONE, timeout=600)
+        settle_deploys(c, f"/services/{sid}")
+    finally:
+        _suspend(c, sid)
 
 
 def run(c, run_id):  # noqa: ARG001 - the kept service has a fixed name, not a per-run one
@@ -61,30 +106,19 @@ def run(c, run_id):  # noqa: ARG001 - the kept service has a fixed name, not a p
     sid = svc["id"]
     base = f"/services/{sid}"
     c.kept.add(sid)
-
-    disks = c.request("get", "/disks", params={"serviceId": sid, "ownerId": c.owner})
-    rows = disks.json() if disks.status_code == 200 else None
-    found = [r.get("disk", r) for r in rows or [] if isinstance(r, dict)]
-    disk = next((d for d in found if isinstance(d, dict) and d.get("serviceId") == sid), None)
-    if disk is None:
-        raise RuntimeError(f"kept service {sid} has no disk; delete it by hand and rerun to recreate it")
-    did = disk["id"]
-    c.kept.add(did)
-    path = f"/disks/{did}"
-
-    snaps = c.request("get", f"{path}/snapshots")
-    listed = snaps.json() if snaps.status_code == 200 else None
-    listed = [s.get("snapshot", s) for s in listed or [] if isinstance(s, dict)]
-    listed = [s for s in listed if isinstance(s, dict) and s.get("snapshotKey")]
-    if not listed:
-        print(f"    kept disk {did} (created {disk.get('createdAt')}) has no snapshots yet; "
-              f"suspended={svc.get('suspended')}")
-        return
-    newest = max(listed, key=lambda s: s.get("createdAt") or "")
-
     try:
+        disk = _disk(c, sid)
+        did = disk["id"]
+        c.kept.add(did)
+        path = f"/disks/{did}"
+        listed = _snapshots(c, did)
+        if not listed:
+            print(f"    kept disk {did} (created {disk.get('createdAt')}) has no snapshots yet; "
+                  f"suspended={svc.get('suspended')}")
+            return
+        newest = max(listed, key=lambda s: s.get("createdAt") or "")
         if svc.get("suspended") == "suspended":
-            c.request("post", f"{base}/resume")
+            c.ok("post", f"{base}/resume")
             settle_deploys(c, base)
         try_step("restore snapshot", lambda: c.ok("post", f"{path}/snapshots/restore",
                                                   json_body={"snapshotKey": newest["snapshotKey"]}))
@@ -93,5 +127,6 @@ def run(c, run_id):  # noqa: ARG001 - the kept service has a fixed name, not a p
         c.request("get", f"{base}/deploys", params={"limit": 5})
         c.request("get", f"{base}/events")
     finally:
-        # Suspend again even when a step failed, so the service isn't left billing between runs.
-        c.request("post", f"{base}/suspend")
+        # Every path ends suspended, including a run that finds the service running (say, after an
+        # earlier run failed to suspend it) and one where a step raised.
+        _suspend(c, sid)
