@@ -65,13 +65,15 @@ The spec marks these required and non-nullable. A strict decoder fails the whole
 | `GET /task-runs/{id}` → `results` | `null` for any run that returned nothing: failed, canceled, pending or running | 2026-11 | `workflow-quirks.py` |
 | Webhook `eventFilter` | `null` when the webhook gets every event | 2026-11 | `webhook-quirks.py` |
 | `GET /logs/streams/resource` (the whole body) | `null` instead of `[]` when nothing matches | 2026-12-12: still `null` | `stream-quirks.py` |
+| `GET /workflows` (the whole body) | `null` instead of `[]` when the workspace has no workflows | 2026-12-12 | `workflow-quirks.py` |
 
 For object properties, these patches drop the field from `required` without marking it `nullable`.
 Many generators decode a missing property and an explicit `null` the same way, and that's all these
 need. If your generator or validator tells them apart, also allow `null` for these properties.
 
-`GET /logs/streams/resource` is different: the whole response body can be JSON `null`, so
-`stream-quirks.py` marks the response itself `nullable`. Treat a `null` body as an empty list.
+`GET /logs/streams/resource` and `GET /workflows` are different: the whole response body can be
+JSON `null`, so `stream-quirks.py` and `workflow-quirks.py` mark the response itself `nullable`.
+Treat a `null` body as an empty list.
 
 Since fixed in the spec (checked against `upstream.json` on 2026-12-12): three schemas used to list
 a property in `required` without defining it, so generators silently dropped it.
@@ -146,6 +148,7 @@ error handling the spec documents for that operation.
 | `PUT /services/{id}/secret-files/{name}` | `201` | `200` | 2026-08 | **Client code**: accept any 2xx |
 | `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | 2026-08 | **Client code**: accept any 2xx |
 | `GET /services/{id}/routes` on a service that isn't a static site | `406` | `400` "invalid service type. Only static sites have routes" | 2026-08 | **Client code**: routes and headers exist only on static sites |
+| `GET /services/{id}/instances` on a cron job | not documented (`200`, `401`, `404`, `429`, `500`, `503`) | `400` "cannot list instances for cronjobs" | 2026-12-12 | **Client code**: don't list instances for cron jobs, or handle a `400` |
 
 Since fixed in the spec: `POST /environments/{id}/resources` used to be documented as `200` while
 the API sent `201`; the spec now says `201`. `POST /services/{id}/deploys` documents both of its
