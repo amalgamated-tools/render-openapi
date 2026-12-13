@@ -10,6 +10,10 @@ Measured 2026-12 against the test workspace:
   fail the metrics stream screen. Responses get plain strings; the app maps them itself. Request
   bodies keep their enums, since the app only sends values it knows.
 
+- `GET /logs/values` answers `null`, not `[]`, when the window has no values for the label. Measured
+  2026-12-13 by the conformance harness (`label=instance` on a web service). Same fix: the
+  response, `components/responses/LogsValues200Response`, is marked `nullable`.
+
 Not changed here, because the spec already allows it: a workspace with no log or metrics stream
 answers `404` to `GET /logs/streams/owner/{ownerId}` and `GET /metrics-stream/{ownerId}`.
 
@@ -46,6 +50,13 @@ def main():
     if listed is not None:
         listed["nullable"] = True
         free_text(listed.get("items"), "setting", "resource log stream list item")
+
+    values = (spec.get("components", {}).get("responses", {}).get("LogsValues200Response", {})
+              .get("content", {}).get("application/json", {}).get("schema"))
+    if values is None:
+        print("  warn: LogsValues200Response schema not found, spec may have changed", file=sys.stderr)
+    else:
+        values["nullable"] = True
 
     for method in ("get", "put"):
         free_text(response_schema(spec, "/logs/streams/owner/{ownerId}", method), "preview", "owner log stream")

@@ -199,7 +199,14 @@ class Client:
             resp = self._http.request(method.upper(), path, params=params,
                                       json=json_body if json_body is not None else None)
             if resp.status_code == 429:
-                wait = float(resp.headers.get("Retry-After") or resp.headers.get("Ratelimit-Reset") or 2 ** attempt)
+                # Ratelimit-Reset can be 0 while the limit still holds, so never wait less than the
+                # exponential backoff.
+                hinted = resp.headers.get("Retry-After") or resp.headers.get("Ratelimit-Reset") or "0"
+                try:
+                    hinted = float(hinted)
+                except ValueError:
+                    hinted = 0.0
+                wait = max(hinted, 2 ** attempt)
                 print(f"    429; waiting {wait:.0f}s", file=sys.stderr)
                 time.sleep(min(wait, 120))
                 continue
@@ -268,9 +275,14 @@ def verify_owner(client: Client) -> dict:
     return match[0]
 
 
-def make_client(run_dir: Path, spec_path: Path = ROOT / "openapi.json") -> Client:
-    key = os.environ.get("RENDER_API_KEY") or die("set RENDER_API_KEY")
-    owner = os.environ.get("RENDER_CONFORMANCE_OWNER") or die("set RENDER_CONFORMANCE_OWNER (tea-...)")
+def make_client(run_dir: Path, spec_path: Path = ROOT / "openapi.json", reader: bool = False) -> Client:
+    """reader=True uses the read-only workspace's key and ID (RENDER_READ_API_KEY, RENDER_READ_OWNER)."""
+    if reader:
+        key = os.environ.get("RENDER_READ_API_KEY") or die("set RENDER_READ_API_KEY")
+        owner = os.environ.get("RENDER_READ_OWNER") or die("set RENDER_READ_OWNER (tea-...)")
+    else:
+        key = os.environ.get("RENDER_API_KEY") or die("set RENDER_API_KEY")
+        owner = os.environ.get("RENDER_CONFORMANCE_OWNER") or die("set RENDER_CONFORMANCE_OWNER (tea-...)")
     run_dir.mkdir(parents=True, exist_ok=True)
     return Client(api_key=key, owner=owner, run_dir=run_dir, spec=Spec(spec_path),
                   ledger=Ledger(run_dir / "ledger.jsonl"),

@@ -63,15 +63,18 @@ The spec marks these required and non-nullable. A strict decoder fails the whole
 | `postgres.ipAllowList`, `postgresDetail.ipAllowList`, `keyValue.ipAllowList`, `keyValueDetail.ipAllowList` | `null` when external access is off | 2026-12-12: now `[]`, so this looks fixed | `relax-nullable.py` |
 | `GET /logs` → `logs` | `null` when the window has no entries | 2026-12-12: now `[]`, so this looks fixed | `relax-nullable.py` |
 | `GET /task-runs/{id}` → `results` | `null` for any run that returned nothing: failed, canceled, pending or running | 2026-11 | `workflow-quirks.py` |
-| Webhook `eventFilter` | `null` when the webhook gets every event | 2026-11 | `webhook-quirks.py` |
+| Webhook `eventFilter` | `null` when the webhook gets every event | 2026-12-13: still `null` | `webhook-quirks.py` |
 | `GET /logs/streams/resource` (the whole body) | `null` instead of `[]` when nothing matches | 2026-12-12: still `null` | `stream-quirks.py` |
+| `GET /logs/values` (the whole body) | `null` instead of `[]` when the window has no values | 2026-12-13 | `stream-quirks.py` |
+| `GET /workflows`, `GET /workflowversions`, `GET /tasks` (the whole body) | `null` instead of `[]` when the workspace has none | 2026-12-13: `null` on an empty workspace (`/task-runs`, `/flows`, `/flow-runs` send `[]`) | `workflow-quirks.py` |
 
 For object properties, these patches drop the field from `required` without marking it `nullable`.
 Many generators decode a missing property and an explicit `null` the same way, and that's all these
 need. If your generator or validator tells them apart, also allow `null` for these properties.
 
-`GET /logs/streams/resource` is different: the whole response body can be JSON `null`, so
-`stream-quirks.py` marks the response itself `nullable`. Treat a `null` body as an empty list.
+`GET /logs/streams/resource`, `GET /logs/values`, `GET /workflows`, `GET /workflowversions` and
+`GET /tasks` are different: the whole response body can be JSON `null`, so `stream-quirks.py` and
+`workflow-quirks.py` mark the response itself `nullable`. Treat a `null` body as an empty list.
 
 Since fixed in the spec (checked against `upstream.json` on 2026-12-12): three schemas used to list
 a property in `required` without defining it, so generators silently dropped it.
@@ -145,7 +148,7 @@ error handling the spec documents for that operation.
 | `GET /disks/{diskId}/snapshots` | `201` (on a GET) | `200` | 2026-11 | `disk-quirks.py` |
 | `PUT /services/{id}/secret-files/{name}` | `201` | `200` | 2026-08 | **Client code**: accept any 2xx |
 | `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | 2026-08 | **Client code**: accept any 2xx |
-| `GET /services/{id}/routes` on a service that isn't a static site | `406` | `400` "invalid service type. Only static sites have routes" | 2026-08 | **Client code**: routes and headers exist only on static sites |
+| `GET /services/{id}/routes`, `GET /services/{id}/headers` on a service that isn't a static site | `406` | `400` "invalid service type. Only static sites have routes" | 2026-08 | **Client code**: routes and headers exist only on static sites |
 
 Since fixed in the spec: `POST /environments/{id}/resources` used to be documented as `200` while
 the API sent `201`; the spec now says `201`. `POST /services/{id}/deploys` documents both of its
@@ -165,6 +168,7 @@ successes, `201` for a new deploy and `202` when there's nothing to build, so ha
 | `GET /metrics/bandwidth` | Declares no `resolutionSeconds`, and sending one is a `400`. Render picks the buckets, so an hour can come back as a single point. | 2026-08 | Spec is right; don't send it |
 | `GET /metrics/active-connections` | Takes no `service` parameter. It's a datastore metric. | 2026-08 | Spec is right |
 | `GET /logs` | `startTime` more than 30 days ago gets `400` | 2026-12-12 | Not in the spec; clamp the window |
+| `GET /logs`, `GET /logs/values` | `resource` is optional in the spec, but a request with only `ownerId` gets `400 must specify at least one resource in filters` | 2026-12-13 | **Client code**: always send at least one `resource` |
 
 ## G. Unions without a discriminator
 

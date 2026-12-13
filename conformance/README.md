@@ -17,18 +17,40 @@ Setup, once:
 1. Create a workspace with `conformance` in its name. The harness refuses to write anywhere else.
 2. Create an API key. Use one scoped to that workspace if you can: a classic key reaches every
    workspace you belong to, so the guards below assume the worst.
-3. `export RENDER_API_KEY=rnd_… RENDER_CONFORMANCE_OWNER=tea-…`
+3. Put the keys and workspace IDs in `.env` at the repo root (gitignored):
 
-Then:
+   ```sh
+   RENDER_API_KEY=rnd_…              # the conformance workspace's key
+   RENDER_CONFORMANCE_OWNER=tea-…    # the conformance workspace
+   RENDER_READ_API_KEY=rnd_…         # optional: a read-only key for a long-lived workspace
+   RENDER_READ_OWNER=tea-…           # optional: that workspace
+   ```
+
+Then one command records, replays through the official Python SDK, and checks:
 
 ```sh
-uv run conformance/record.py                 # write scenarios, read crawl, sweep (~15 min, mostly Postgres)
-uv run --with ../../render/sdk/python conformance/replay_python.py   # optional: the official SDK's decoders
-uv run conformance/check.py                  # writes out/<run-id>/report.md
+mise run conformance           # or conformance/run.sh; add `writes` or `reads` to run only one side
+```
+
+The conformance workspace gets the write scenarios, a crawl, then teardown and sweep (~15 min,
+mostly Postgres), in `out/<run-id>/`. The read-only workspace, if set, gets a crawl only, in
+`out/<run-id>-reads/`. Each folder gets its own `report.md`. The SDK replay is skipped if
+`../../render/sdk` isn't checked out.
+
+`run.sh` sources `.env` itself, so it doesn't need mise. Don't override keys inline on the
+command line: mise's `.env` loading wins over them.
+
+The steps can also be run by hand:
+
+```sh
+uv run conformance/record.py                 # or --reader for the read-only workspace
+uv run --with ../../render/sdk/python conformance/replay_python.py
+uv run conformance/check.py
 ```
 
 Useful flags for `record.py`:
 
+- `--reader` crawls the workspace in `RENDER_READ_OWNER` with `RENDER_READ_API_KEY`. It implies `--reads-only`.
 - `--reads-only` skips the write scenarios and the sweep. It doesn't need the `conformance` workspace check.
 - `--read-owner tea-…` (repeatable) also crawls another workspace, **reads only**. Use it to find
   section-B values such as legacy Postgres plans, which exist only on long-lived resources.
@@ -41,12 +63,14 @@ After a killed or crashed run, `uv run conformance/sweep.py` deletes what's left
 1. **Write scenarios** (`scenarios/`): env groups, webhooks, projects and environments, registry
    credentials, a free static site (env vars, secret files, headers, routes, deploys,
    suspend/resume, env group linking), free Key Value and free Postgres. Each one creates
-   `conformance-<run-id>-…` resources, reads them back, updates them and deletes them in a `finally`.
+   `conformance-<run-id>-…` resources, reads them back and updates them. Its deletes are queued,
+   not run, so the crawl sees the resources.
 2. **Read crawl**: every `GET` in `openapi.json`. It starts with operations that have no path
    parameters, and fills the others from IDs found in earlier responses. It stays within the
    conformance workspace (and any `--read-owner`). `out/<run>/crawl.json` says why any operation
    wasn't called.
-3. **Sweep**: deletes everything in the ledger, then anything named `conformance-*` in the
+3. **Teardown**: runs the queued deletes, the last scenario first, each in the order it was written.
+4. **Sweep**: deletes everything in the ledger, then anything named `conformance-*` in the
    conformance workspace. It exits non-zero, listing what's left, if anything remains.
 
 ### Guards

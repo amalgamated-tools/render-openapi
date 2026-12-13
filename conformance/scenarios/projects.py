@@ -1,6 +1,7 @@
 """Projects and environments: create a project with one environment, add a second, move an env group
-into it and back out, rename both, delete in reverse."""
-from . import delete, name, try_step
+into it and back out, rename both, delete in reverse
+(after the crawl, like every scenario's deletes)."""
+from . import delete, later, name, try_step
 
 
 def run(c, run_id):
@@ -33,7 +34,7 @@ def run(c, run_id):
         # Recorded deliberately so the report shows whether that's still so; the project delete
         # below removes it either way.
         for env_id in p.get("environmentIds") or []:
-            c.request("delete", f"/environments/{env_id}")
+            later(c, lambda env_id=env_id: c.request("delete", f"/environments/{env_id}"))
     finally:
         if evg:
             delete(c, f"/env-groups/{evg}")

@@ -85,9 +85,10 @@ echo "==> Correcting the metrics endpoints the spec misdescribes"
 # the script.
 python3 "$DIR/metrics-quirks.py" "$SPEC"
 
-echo "==> Letting a task run without results decode"
+echo "==> Letting empty workflow lists and a task run without results decode"
+# GET /workflows, /workflowversions and /tasks send `null` instead of `[]` when there are none;
 # GET /task-runs/{taskRunId} sends `"results": null` for failed, canceled and unfinished runs; the
-# spec says it's a required array. See the script.
+# spec says each is an array. See the script.
 python3 "$DIR/workflow-quirks.py" "$SPEC"
 
 echo "==> Letting blueprint statuses, sync states and resource types be any string"

@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Let GET /task-runs/{taskRunId} decode a run that has no results.
+"""Let workflow responses decode what Render sends when there's nothing to send.
+
+`GET /workflows`, `GET /workflowversions` and `GET /tasks` answer JSON `null`, not `[]`, for a
+workspace with none. The spec says each is an array, so every generated decoder threw on any
+workspace without workflows. Marking those responses `nullable` lets them decode as nil, the same
+fix stream-quirks.py makes for `GET /logs/streams/resource`. Measured 2026-12-13 by the
+conformance harness on an empty workspace; `/task-runs`, `/flows` and `/flow-runs` answered `[]`
+there, so they're left alone.
+
+`GET /task-runs/{taskRunId}`, on a run that has no results:
 
 The spec marks `results` as a required array. The live API sends `"results": null` for any run that
 didn't return a value: a failed run, a canceled one, and one still pending or running. A required
@@ -19,6 +28,13 @@ def main():
     path = sys.argv[1] if len(sys.argv) > 1 else "openapi/render.json"
     with open(path) as f:
         spec = json.load(f)
+
+    for list_path in ("/workflows", "/workflowversions", "/tasks"):
+        try:
+            spec["paths"][list_path]["get"]["responses"]["200"]["content"]["application/json"][
+                "schema"]["nullable"] = True
+        except KeyError:
+            print(f"  warn: GET {list_path} 200 not found, spec may have changed", file=sys.stderr)
 
     try:
         schema = spec["paths"]["/task-runs/{taskRunId}"]["get"]["responses"]["200"]["content"][

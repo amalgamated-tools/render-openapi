@@ -19251,7 +19251,8 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/workflowWithCursor"
-                  }
+                  },
+                  "nullable": true
                 }
               }
             }
@@ -19971,7 +19972,8 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/workflowVersionWithCursor"
-                  }
+                  },
+                  "nullable": true
                 }
               }
             }
@@ -20248,7 +20250,8 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/taskWithCursor"
-                  }
+                  },
+                  "nullable": true
                 }
               }
             }
@@ -33662,7 +33665,8 @@
               "type": "array",
               "items": {
                 "type": "string"
-              }
+              },
+              "nullable": true
             }
           }
         }

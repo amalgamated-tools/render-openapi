@@ -2,6 +2,10 @@
 `conformance-<run-id>-...` in the conformance workspace, exercises create -> read -> update -> delete
 on them, and deletes them in a `finally`. Every exchange is recorded by the client.
 
+Deletes don't run when the scenario does: `delete` and `later` queue them on `c.teardown`, and
+record.py runs the queue after the read crawl, so the crawl sees live resources. Each scenario's
+queue runs in the order it was built; scenarios are torn down last-first.
+
 Steps whose outcome the spec is unsure about (a status code documented wrongly, a body Render may
 reject) go through `try_step`, which records the exchange and carries on, so one surprise doesn't
 cost the rest of the scenario. Anything the scenario depends on goes through `c.ok`, which raises.
@@ -28,8 +32,21 @@ def try_step(label: str, fn: Callable[[], Any]) -> Any:
         return None
 
 
+def later(c, fn: Callable[[], Any]) -> None:
+    """Run fn at teardown, or now if this client has no teardown queue."""
+    queue = getattr(c, "teardown", None)
+    if queue is None:
+        fn()
+    else:
+        queue.setdefault(c.scenario, []).append(fn)
+
+
 def delete(c, path: str) -> None:
-    """Delete, tolerating a resource that's already gone."""
+    """Delete at teardown, tolerating a resource that's already gone."""
+    later(c, lambda: _delete_now(c, path))
+
+
+def _delete_now(c, path: str) -> None:
     try:
         resp = c.request("delete", path)
         if resp.status_code not in (200, 202, 204, 404):
@@ -50,3 +67,17 @@ def wait_for(c, path: str, field: str, want: set[str], timeout: int = 600, every
         time.sleep(every)
     c.request("get", path)
     return body
+
+
+def run_teardown(c) -> None:
+    """Run every queued teardown: scenarios last-first, each one's steps in order."""
+    queue, c.teardown = c.teardown, None
+    for scenario, steps in reversed(list(queue.items())):
+        print(f"== teardown {scenario}")
+        c.scenario = scenario
+        for fn in steps:
+            try:
+                fn()
+            except Exception:  # noqa: BLE001 - keep tearing down; the sweep catches the rest
+                traceback.print_exc()
+    c.scenario = None

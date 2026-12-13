@@ -130,8 +130,11 @@ def documented_ops() -> set[str]:
     they're listed apart from new drift. A row fixed by a patch doesn't count: failing the patched
     spec there is new."""
     doc = (ROOT / "docs" / "api-accommodations.md").read_text()
-    found = re.findall(r"^\|\s*`(GET|PUT|POST|PATCH|DELETE) (/[^`\s]+)[^\n]*\*\*Client code\*\*", doc, re.M)
-    return {f"{m} {norm(p)}" for m, p in found}
+    out = set()
+    for row in re.findall(r"^\|([^|\n]*)\|[^\n]*\*\*Client code\*\*", doc, re.M):
+        for m, p in re.findall(r"`(GET|PUT|POST|PATCH|DELETE) (/[^`\s]+)", row):
+            out.add(f"{m} {norm(p)}")
+    return out
 
 
 def norm(tmpl: str) -> str:
@@ -139,6 +142,35 @@ def norm(tmpl: str) -> str:
 
 
 # ------------------------------------------------------------------------------------- validation
+
+def esc(s: str) -> str:
+    return s.replace("~", "~0").replace("/", "~1")
+
+
+def optional_nulls_allowed(doc: dict) -> dict:
+    """A copy of doc where every optional inline property also accepts null.
+
+    The patches drop a property from `required` without marking it `nullable`, on the grounds that
+    generated decoders read a missing key and a null the same way (docs/api-accommodations.md,
+    section A). A JSON Schema validator does tell them apart, so the patched spec is judged with
+    that reading made explicit. Properties that are a bare `$ref` are left alone (`nullable` beside
+    a `$ref` is ignored in OpenAPI 3.0)."""
+    doc = json.loads(json.dumps(doc))
+    stack = [doc]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            props = node.get("properties")
+            if isinstance(props, dict):
+                required = set(node.get("required") or [])
+                for name, sub in props.items():
+                    if name not in required and isinstance(sub, dict) and "$ref" not in sub:
+                        sub["nullable"] = True
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return doc
+
 
 class Judge:
     def __init__(self, doc: dict):
@@ -160,17 +192,26 @@ class Judge:
         if key is None:
             declared = ", ".join(k for k in responses if k != "default")
             return [{"section": "E", "path": "", "message": f"status {status} not declared ({declared})"}]
-        content = (self.doc_resolve(responses[key]).get("content") or {}).get("application/json")
+        # A response may be a $ref (e.g. #/components/responses/500InternalServerError); point the
+        # validator at wherever the response object actually lives.
+        resp_ptr = f"#/paths/{esc(tmpl)}/{method}/responses/{key}"
+        while "$ref" in (r := self.doc_resolve(resp_ptr, follow=False)):
+            resp_ptr = r["$ref"]
+        content = (r.get("content") or {}).get("application/json")
         if not content or "schema" not in content:
             return []
         if ex["bodyKind"] == "empty":
             return [{"section": "D", "path": "", "message": "empty body where the spec declares one"}]
         if ex["bodyKind"] != "json":
             return [{"section": "D", "path": "", "message": f"non-JSON body ({ex.get('contentType')})"}]
-        esc = lambda s: s.replace("~", "~0").replace("/", "~1")
-        pointer = f"#/paths/{esc(tmpl)}/{method}/responses/{key}/content/application~1json/schema"
+        pointer = f"{resp_ptr}/content/application~1json/schema"
         errors = []
         for e in self._validator(pointer).iter_errors(ex["body"]):
+            if e.validator == "oneOf" and not e.context:
+                # Valid under more than one member. Strict oneOf fails that, but the spec has no
+                # discriminator and generated decoders take the first match, so the data does
+                # decode. Ordering is order-oneof.py's job and section G of the doc covers it.
+                continue
             leaf = best_match(e.context) if e.context else e
             errors.append({
                 "section": section_of(e, leaf),
@@ -179,7 +220,13 @@ class Judge:
             })
         return errors
 
-    def doc_resolve(self, obj):
+    def doc_resolve(self, ptr: str, follow: bool = True):
+        node = self.doc
+        for part in ptr.lstrip("#/").split("/"):
+            node = node[part.replace("~1", "/").replace("~0", "~")]
+        return self._follow(node) if follow else node
+
+    def _follow(self, obj):
         while isinstance(obj, dict) and "$ref" in obj:
             node = self.doc
             for part in obj["$ref"].lstrip("#/").split("/"):
@@ -218,7 +265,7 @@ def main() -> int:
     exchanges = [e for e in exchanges if e.get("template")]
     upstream = json.loads((ROOT / "upstream.json").read_text())
     patched = json.loads((ROOT / "openapi.json").read_text())
-    judges = {"upstream": Judge(upstream), "patched": Judge(patched)}
+    judges = {"upstream": Judge(upstream), "patched": Judge(optional_nulls_allowed(patched))}
 
     touched, docs = trace_patches()
     known = documented_ops()
@@ -245,7 +292,8 @@ def main() -> int:
         up_fail = any(x["upstream"] for x in op["exchanges"])
         pa_fail = any(x["patched"] for x in op["exchanges"])
         documented = f"{method} {norm(tmpl)}" in known
-        op["class"] = ("documented drift" if pa_fail and documented else "new drift" if pa_fail else "patch still needed" if up_fail
+        refused = all(x["status"] == 403 for x in op["exchanges"])
+        op["class"] = ("refused by the key" if refused else "documented drift" if pa_fail and documented else "new drift" if pa_fail else "patch still needed" if up_fail
                        else "possibly fixed" if op["patches"] else "conforms")
         if replay.get(key):
             op["python_sdk"] = replay[key]
@@ -286,8 +334,11 @@ def render(run: Path, by_op: dict, unexercised: dict, has_replay: bool) -> str:
     out.append("Sections in brackets follow `docs/api-accommodations.md` and are inferred from the error kind.")
     if has_replay:
         out.append("**Python SDK** is whether render-oss/sdk's generated `_parse_response` accepted the recorded response.")
+    out.append("**Refused by the key** means every call got 403, so the response was never seen. The spec "
+               "doesn't declare 403 on most operations; that's real, but it's the key's scope, not data drift.")
     out.append("")
-    order = ["new drift", "documented drift", "patch still needed", "possibly fixed", "conforms"]
+    order = ["new drift", "documented drift", "patch still needed", "possibly fixed", "refused by the key",
+             "conforms"]
     for cls in order:
         ops = {k: v for k, v in sorted(by_op.items()) if v["class"] == cls}
         out += [f"## {cls.capitalize()} ({len(ops)})", ""]

@@ -5,7 +5,10 @@
 # ///
 """Record real exchanges with Render's API for check.py and replay_python.py to judge.
 
-    uv run conformance/record.py [--reads-only] [--read-owner tea-...] [--samples 3] [--only static_site]
+    uv run conformance/record.py [--reads-only | --reader] [--read-owner tea-...] [--samples 3] [--only static_site]
+
+Usually run through conformance/run.sh (`mise run conformance`), which records and checks both
+workspaces from .env.
 
 1. Checks that RENDER_CONFORMANCE_OWNER is a workspace with "conformance" in its name; writes are
    refused otherwise (see lib.check_write for the rest of the guards).
@@ -22,6 +25,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import re
 import sys
 import traceback
 from datetime import datetime, timezone
@@ -30,7 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib import OUT, Client, GuardError, make_client, now_iso, unwrap, verify_owner  # noqa: E402
-from scenarios import ORDER  # noqa: E402
+from scenarios import ORDER, run_teardown  # noqa: E402
 import sweep  # noqa: E402
 
 # list operationId -> (binding name, how to get it from an unwrapped list item).
@@ -89,6 +93,10 @@ def binding_name(tmpl: str, param: str) -> str:
     # Env var keys and secret file names share the path parameter name but not their values.
     if param == "envVarKey" and "/secret-files/" in tmpl:
         return "secretFileKey"
+    # Headers and routes exist only on static sites; other services answer 400 (a documented quirk
+    # that says nothing new on every run).
+    if param == "serviceId" and re.match(r"/services/\{serviceId\}/(headers|routes)\b", tmpl):
+        return "staticSiteId"
     return param
 
 
@@ -126,6 +134,8 @@ class Crawl:
             b = dict(binding, **{name: str(item[key])})
             if op_id == "list-services" and item.get("type") == "cron_job":
                 b["cronJobId"] = item[key]
+            if op_id == "list-services" and item.get("type") == "static_site":
+                b["staticSiteId"] = item[key]
             if op_id == "listFlowRunSteps":
                 b["attempt"] = "1"
             self.pool.append(b)
@@ -174,6 +184,13 @@ class Crawl:
                 if not ids:
                     return "no resource of the kind this metric measures"
                 variants = [{n: i} for i in ids]
+            elif n == "resource" and tmpl.startswith("/logs") and not tmpl.startswith("/logs/streams"):
+                # Optional in the spec, but Render answers 400 "must specify at least one resource
+                # in filters" without it (2026-12-13).
+                ids = self.ids_of("serviceId") + self.ids_of("postgresId") + self.ids_of("redisId")
+                if not ids:
+                    return "no service or datastore to read logs of"
+                q[n] = ids[:1]
             elif n == "aggregationMethod" and "task-runs" in tmpl:
                 q[n] = "SUM"
             elif n == "taskRunIds":
@@ -236,18 +253,30 @@ def main() -> int:
     ap.add_argument("--samples", type=int, default=3, help="IDs to try per operation (default 3)")
     ap.add_argument("--only", action="append", help="run only these scenarios")
     ap.add_argument("--no-crawl", action="store_true")
+    ap.add_argument("--reader", action="store_true",
+                    help="crawl the read-only workspace (RENDER_READ_API_KEY, RENDER_READ_OWNER); implies --reads-only")
+    ap.add_argument("--run-id", help="name of the output folder (default: the UTC time)")
     args = ap.parse_args()
+    if args.reader:
+        args.reads_only = True
 
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    run_id = args.run_id or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     run_dir = OUT / run_id
-    c = make_client(run_dir)
+    c = make_client(run_dir, reader=args.reader)
     print(f"run {run_id} -> {run_dir}")
 
-    if not args.reads_only:
-        verify_owner(c)
+    if args.reads_only:
+        # Print which workspace this key and owner actually point at, so a run against the wrong
+        # one is obvious from its first lines.
+        named = [o for o in c.list_all("/owners") if isinstance(o, dict) and o.get("id") == c.owner]
+        print(f"workspace {c.owner}: {named[0].get('name')!r}" if named else f"workspace {c.owner}: not visible to this key")
+    else:
+        print(f"workspace {c.owner}: {verify_owner(c).get('name')!r}")
         c.writes_allowed = True
 
     failed = []
+    if not args.reads_only:
+        c.teardown = {}  # scenarios queue their deletes here; they run after the crawl
     try:
         if not args.reads_only:
             for mod_name in args.only or ORDER:
@@ -268,8 +297,9 @@ def main() -> int:
     finally:
         left = 0
         if not args.reads_only:
-            print("== sweep")
             c.writes_allowed = True
+            run_teardown(c)
+            print("== sweep")
             left = sweep.sweep(c)
     if failed:
         print(f"scenarios that raised: {', '.join(failed)}")
