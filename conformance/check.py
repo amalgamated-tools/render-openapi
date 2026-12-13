@@ -125,7 +125,7 @@ def path_item(doc: dict, tmpl: str) -> dict:
 def closure(doc: dict, tmpl: str, method: str) -> set[tuple]:
     """The operation itself plus every component its definition reaches through $ref. Only this
     method and the path's shared parameters are walked: a sibling method's schemas aren't reachable."""
-    out = {("op", tmpl, method), ("op", tmpl, "*")}
+    out = {("op", tmpl, method), ("op", tmpl, "*"), ("op", tmpl, "parameters")}
     item = path_item(doc, tmpl)
     stack = [item.get(method, {}), item.get("parameters", [])]
     seen = set()
@@ -294,17 +294,18 @@ class Judge:
         if op is None:
             return [{"section": "?", "path": "", "message": f"{method.upper()} {tmpl} is not in this spec"}]
         responses = op.get("responses", {})
-        key = status if status in responses else (status[0] + "XX" if status[0] + "XX" in responses else None)
+        key = next((k for k in (status, status[0] + "XX", "default") if k in responses), None)
         if key is not None:
             return self._body_errors(ex, f"{item_ptr}/{method}/responses/{key}")
-        declared = ", ".join(k for k in responses if k != "default")
+        # A `default` response covers any status the others don't, so there's none here.
+        declared = ", ".join(responses)
         errors = [{"section": "E", "path": "", "message": f"status {status} not declared ({declared})"}]
         # An undeclared status is still held to the bodies the spec declares for its class (a 200
-        # where it says 201 to the 201's, a 400 to the other 4xx error bodies, or `default`), the
-        # closest one, so a documented status quirk can't hide an empty, non-JSON or misshapen
-        # body. Declared responses of the class with no body impose none.
+        # where it says 201 to the 201's, a 400 to the other 4xx error bodies), the closest one, so
+        # a documented status quirk can't hide an empty, non-JSON or misshapen body. Declared
+        # responses of the class with no body impose none.
         tried = [self._body_errors(ex, f"{item_ptr}/{method}/responses/{k}")
-                 for k in responses if k[0] == status[0] or k == "default"]
+                 for k in responses if k[0] == status[0]]
         if tried:
             errors += min(tried, key=len)
         return errors
@@ -313,7 +314,11 @@ class Judge:
         """The body's failures against the response at resp_ptr; none if it declares no JSON body."""
         # A response may be a $ref (e.g. #/components/responses/500InternalServerError); point the
         # validator at wherever the response object actually lives.
+        seen: set[str] = set()
         while "$ref" in (r := self.doc_resolve(resp_ptr, follow=False)):
+            if resp_ptr in seen:
+                raise ValueError(f"{resp_ptr}: $ref cycle through {r['$ref']}")
+            seen.add(resp_ptr)
             resp_ptr = r["$ref"]
         content = (r.get("content") or {}).get("application/json")
         if not content or "schema" not in content:
@@ -345,7 +350,11 @@ class Judge:
         return self._follow(node) if follow else node
 
     def _follow(self, obj):
+        seen: set[str] = set()
         while isinstance(obj, dict) and "$ref" in obj:
+            if obj["$ref"] in seen:
+                raise ValueError(f"$ref cycle through {obj['$ref']}")
+            seen.add(obj["$ref"])
             node = self.doc
             for part in obj["$ref"].lstrip("#/").split("/"):
                 node = node[part.replace("~1", "/").replace("~0", "~")]

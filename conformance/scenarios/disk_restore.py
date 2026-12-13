@@ -62,14 +62,22 @@ def _wait_instances(c, base: str, ready, what: str) -> set[str]:
         time.sleep(EVERY)
 
 
-def _restored_event(c, base: str, since: datetime) -> dict:
-    """The restore's event. Render records it before the restore call returns."""
+def _restore_events(c, base: str, since: datetime) -> list[dict]:
+    """The service's restore events from a little before `since`."""
     start = (since - CLOCK_SLACK).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = c.ok("get", f"{base}/events", params={"type": RESTORED, "startTime": start})
     events = [r.get("event") for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
-    found = [e for e in events if isinstance(e, dict) and e.get("type") == RESTORED]
+    return [e for e in events if isinstance(e, dict) and e.get("type") == RESTORED]
+
+
+def _restored_event(c, base: str, since: datetime, earlier: set) -> dict:
+    """The restore's event: one whose ID wasn't listed before it. Render records it before the
+    restore call returns. The disk is kept across runs, so an earlier run's restore event can fall
+    inside the query's clock slack and mustn't pass for this one."""
+    found = [e for e in _restore_events(c, base, since) if e.get("id") not in earlier]
     if not found:
-        raise RuntimeError(f"GET {base}/events: no {RESTORED} event since {start} after the restore")
+        raise RuntimeError(f"GET {base}/events: no new {RESTORED} event after the restore "
+                           f"({len(earlier)} from before it)")
     return found[0]
 
 
@@ -185,9 +193,10 @@ def run(c, run_id):  # noqa: ARG001 - the kept service has a fixed name, not a p
         # starting after the resume can't later pass for one the restore started.
         before = _wait_instances(c, base, bool, "running instance before the restore")
         started = datetime.now(timezone.utc)
+        earlier = {e.get("id") for e in _restore_events(c, base, started)}
         # The restore is what this scenario exists for, so a refused one fails it.
         c.ok("post", f"{path}/snapshots/restore", json_body={"snapshotKey": newest["snapshotKey"]})
-        _restored_event(c, base, started)
+        _restored_event(c, base, started, earlier)
         _wait_instances(c, base, lambda ids: bool(ids - before), "new instance after the restore")
         if not settle_deploys(c, base):
             raise RuntimeError(f"kept service {sid}: deploys still in flight after the restore")

@@ -25,13 +25,18 @@ patched spec (`openapi.json`), and replayed through the official Python SDK's ge
 
 | | Throwaway workspace | Read-only workspace |
 |---|---|---|
-| Matches Render's spec | 131 | 49 |
+| Matches Render's spec | 110 | 26 |
 | Needs a patch, and the patch fixes it | 13 | 5 |
 | Drift that clients handle in code (documented) | 8 | 0 |
 | Patched, but only failures were seen ("success not seen") | 4 | 2 |
-| Patched, but this data didn't show the quirk ("possibly fixed") | 47 | 32 |
+| Patched, but this data didn't show the quirk ("possibly fixed") | 68 | 55 |
 | Refused by the key (403) | 0 | 10 |
 | **New drift after patching** | **0** | **0** |
+
+These counts are from re-checking both runs after a checker fix. The checker hadn't been
+attributing patches to a path's shared parameters (`number-params.py` and `metrics-quirks.py`
+change them on the `/metrics` paths), so it counted 21 and 23 of these operations as matching
+rather than "possibly fixed". Nothing moved in or out of new drift.
 
 Earlier write runs that day called 133, 145 and 175 operations. The 175-operation run added the
 `workspace` and `web_service` scenarios and extended the static site, Key Value and Postgres ones;
@@ -161,7 +166,7 @@ These were exercised for the first time in the latest runs and matched the spec:
 
 ## "Possibly fixed" doesn't mean fixed
 
-47 and 32 operations passed Render's unpatched spec even though a patch touches them. That only
+68 and 55 operations passed Render's unpatched spec even though a patch touches them. That only
 means these workspaces didn't contain the odd values the patches are for: legacy plans, unusual
 enum values, `null`s on rarely-set fields. The throwaway workspace is new by design. No patch
 should be removed on this evidence. One is a candidate only once a workspace that has the legacy

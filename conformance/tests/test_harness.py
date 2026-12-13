@@ -983,6 +983,24 @@ def test_restore_without_its_event_fails_and_still_suspends(kept_client):
     assert fake.svc["suspended"] == "suspended"
 
 
+def test_an_earlier_runs_restore_event_does_not_pass_for_this_one(kept_client):
+    """The disk is kept across runs, so a recent restore event can already be listed. With the pod
+    rolling but no new event, the restore must still fail."""
+    fake = KeptRender(kept_service(), snaps=[{"snapshotKey": "new", "createdAt": "2026-12-13T00:00:00Z"}])
+    fake.events.append({"id": "evt-earlier-run", "type": "disk_snapshot_restored", "serviceId": KEPT_SRV})
+    fake.restore_event = False
+    with pytest.raises(RuntimeError, match="no new disk_snapshot_restored"):
+        disk_restore.run(kept_client(fake), RUN)
+    assert fake.svc["suspended"] == "suspended"
+
+
+def test_restore_passes_with_an_earlier_runs_event_listed(kept_client):
+    fake = KeptRender(kept_service(), snaps=[{"snapshotKey": "new", "createdAt": "2026-12-13T00:00:00Z"}])
+    fake.events.append({"id": "evt-earlier-run", "type": "disk_snapshot_restored", "serviceId": KEPT_SRV})
+    disk_restore.run(kept_client(fake), RUN)
+    assert fake.svc["suspended"] == "suspended"
+
+
 def test_resume_pod_still_starting_is_not_taken_for_the_restores(kept_client):
     """Right after the resume, the instance list is empty. The restore must wait for the resumed pod
     first, or that pod showing up later would pass for one the restore started."""
@@ -1192,3 +1210,92 @@ def test_reading_with_sends_its_own_key_records_to_the_run_and_cannot_write(tmp_
     rows = [json.loads(l) for l in (tmp_path / "exchanges.jsonl").read_text().splitlines()]
     assert [r["operationId"] for r in rows] == ["list-organization-audit-logs"]
     assert "audit-key" not in (tmp_path / "exchanges.jsonl").read_text()
+
+
+def _resp_doc(responses: dict, components: dict | None = None) -> dict:
+    return {"openapi": "3.0.3", "info": {"title": "t", "version": "1"},
+            "paths": {"/a": {"get": {"responses": responses}}},
+            "components": {"responses": components or {}}}
+
+
+def _ex(status: int, body) -> dict:
+    return {"template": "/a", "method": "get", "status": status, "bodyKind": "json", "body": body,
+            "contentType": "application/json"}
+
+
+@pytest.mark.parametrize("components", [{"r": {"$ref": "#/components/responses/r"}},
+                                        {"r": {"$ref": "#/components/responses/s"},
+                                         "s": {"$ref": "#/components/responses/r"}}])
+def test_response_ref_cycle_is_an_error_not_a_hang(components):
+    doc = _resp_doc({"200": {"$ref": "#/components/responses/r"}}, components)
+    j = check.Judge(doc)
+    with pytest.raises(ValueError, match="cycle"):
+        j.judge(_ex(200, {}))
+    with pytest.raises(ValueError, match="cycle"):
+        j.doc_resolve("#/components/responses/r")
+
+
+def test_a_default_response_declares_any_other_status():
+    obj = {"type": "object", "required": ["message"], "properties": {"message": {"type": "string"}}}
+    doc = _resp_doc({"200": {"description": "ok"},
+                     "default": {"description": "error", "content": {"application/json": {"schema": obj}}}})
+    j = check.Judge(doc)
+    assert j.judge(_ex(503, {"message": "down"})) == []
+    errors = j.judge(_ex(503, {"message": 1}))
+    assert errors and all(e["section"] != "E" for e in errors)  # the body's wrong, not the status
+
+
+def test_a_shared_path_parameter_change_is_attributed_to_every_method():
+    def doc(param_type):
+        return {"openapi": "3.0.3", "info": {"title": "t", "version": "1"},
+                "paths": {"/a": {"parameters": [{"name": "q", "in": "query", "schema": {"type": param_type}}],
+                                 "get": {"responses": {}}, "post": {"responses": {}}}}}
+    touched = check._units(doc("string"), doc("integer"))
+    assert touched
+    for method in ("get", "post"):
+        assert touched & check.closure(doc("integer"), "/a", method)
+    # A change to one method still isn't attributed to its sibling.
+    other = doc("string")
+    other["paths"]["/a"]["post"]["summary"] = "changed"
+    assert not check._units(doc("string"), other) & check.closure(other, "/a", "get")
+
+
+def _crawl_auth(tmp_path, reader: bool, env: dict) -> dict[str, set[str]]:
+    """Run the crawl main() would build, against a fake that answers every read with an empty list,
+    and return the Authorization headers seen per path."""
+    seen: dict[str, set[str]] = {}
+
+    def handle(req):
+        seen.setdefault(req.url.path.removeprefix("/v1"), set()).add(req.headers.get("authorization"))
+        return httpx.Response(200, json=[])
+
+    c = lib.Client(api_key="main-key", owner=OWN, run_dir=tmp_path, spec=SPEC, ledger=lib.Ledger(tmp_path / "l.jsonl"))
+    crawl = record.make_crawl(c, [], 1, reader, env)
+    for x in [c, *crawl.by_op.values()]:
+        x._http = httpx.Client(base_url=lib.DEFAULT_BASE_URL, headers=x._http.headers,
+                               transport=httpx.MockTransport(handle))
+    crawl.run()
+    return seen
+
+
+ORG = "org-dc0agdm417fc73bndadg"
+AUDIT_ENV = {record.ORG_ENV: ORG, record.ORG_AUDIT_KEY_ENV: "audit-key"}
+
+
+def test_crawl_sends_the_audit_key_for_the_org_audit_logs_only(tmp_path):
+    seen = _crawl_auth(tmp_path, False, AUDIT_ENV)
+    org_path = f"/organizations/{ORG}/audit-logs"
+    assert seen.pop(org_path) == {"Bearer audit-key"}
+    assert f"/owners/{OWN}/audit-logs" in seen  # an ordinary read in the same crawl
+    assert set().union(*seen.values()) == {"Bearer main-key"}
+
+
+def test_crawl_without_the_audit_key_reads_org_audit_logs_with_the_main_key(tmp_path):
+    seen = _crawl_auth(tmp_path, False, {record.ORG_ENV: ORG})
+    assert seen[f"/organizations/{ORG}/audit-logs"] == {"Bearer main-key"}
+
+
+def test_reader_crawl_never_uses_the_audit_key_or_org(tmp_path):
+    seen = _crawl_auth(tmp_path, True, AUDIT_ENV)
+    assert not any(p.startswith("/organizations/") for p in seen)
+    assert set().union(*seen.values()) == {"Bearer main-key"}

@@ -275,6 +275,19 @@ def check_run_id(run_id: str) -> None:
         die(problem)
 
 
+def make_crawl(c: Client, read_owners: list[str], samples: int, reader: bool, env) -> Crawl:
+    """The crawl main() runs. The organization's audit logs are read only when its ID is given (no
+    API response carries it), and with RENDER_ORG_AUDIT_KEY for that one operation when that's set.
+    Both belong to the conformance key's organization, so neither is used with the reader key."""
+    by_op = {}
+    if env.get(ORG_AUDIT_KEY_ENV) and not reader:
+        by_op[ORG_AUDIT_OP] = c.reading_with(env[ORG_AUDIT_KEY_ENV])
+    crawl = Crawl(c, [c.owner] + read_owners, samples, by_op)
+    if env.get(ORG_ENV) and not reader:
+        crawl.pool.append({"orgId": env[ORG_ENV]})
+    return crawl
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--reads-only", action="store_true", help="skip the write scenarios")
@@ -347,16 +360,7 @@ def main() -> int:
         c.writes_allowed = False  # the crawl never writes
         if not args.no_crawl:
             print("== crawl")
-            by_op = {}
-            audit_key = os.environ.get(ORG_AUDIT_KEY_ENV)
-            if audit_key and not args.reader:
-                by_op[ORG_AUDIT_OP] = c.reading_with(audit_key)
-            crawl = Crawl(c, [c.owner] + args.read_owner, args.samples, by_op)
-            # No API response carries the organization's ID, so audit logs are read only when it's
-            # given. It belongs to the conformance key's organization, not the reader key's.
-            org = os.environ.get(ORG_ENV)
-            if org and not args.reader:
-                crawl.pool.append({"orgId": org})
+            crawl = make_crawl(c, args.read_owner, args.samples, args.reader, os.environ)
             crawl.run()
             (run_dir / "crawl.json").write_text(json.dumps(crawl.status, indent=2, sort_keys=True))
     finally:
