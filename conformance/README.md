@@ -56,9 +56,11 @@ Useful flags for `record.py`:
   section-B values such as legacy Postgres plans, which exist only on long-lived resources.
 - `--only static_site` runs one scenario. `--no-crawl` skips the crawl. `--samples N` sets the IDs tried per operation (default 3).
 
-After a killed or crashed run, `uv run conformance/sweep.py` deletes every ledgered resource that's
-still in the conformance workspace. Add `--delete-unledgered` to also delete `conformance-*`
-resources no ledger lists; do that only when no other run is going.
+After a killed or crashed run, `uv run conformance/sweep.py --run-id <id>` deletes that run's
+ledgered resources and anything named exactly as it names things, and leaves other runs alone.
+Without `--run-id` it deletes every run's ledgered resources, so run it bare only when no other run
+is going. Add `--delete-unledgered` to also delete `conformance-*` resources no ledger lists, again
+only when no other run is going.
 
 Findings from the first runs are written up in [`docs/conformance-findings.md`](../docs/conformance-findings.md).
 

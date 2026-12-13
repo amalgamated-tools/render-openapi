@@ -258,14 +258,18 @@ def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, p
 def _check_cost(method: str, path: str, segs: list[str], body: dict, paid: bool) -> None:
     where = f"{method.upper()} {path}"
     details = body.get("serviceDetails") if isinstance(body.get("serviceDetails"), dict) else {}
-    plan = body.get("plan", details.get("plan"))
     allowed = {"free", PAID_PLAN} if paid and segs[0] not in FREE_ONLY else {"free"}
-    if plan is not None and plan not in allowed:
-        raise GuardError(f"{where}: plan {plan!r} is not allowed ({' or '.join(sorted(allowed))})")
+    # Every plan given is checked on its own: one field mustn't stand in for another that Render reads.
+    for plan in (body.get("plan"), details.get("plan")):
+        if plan is not None and plan not in allowed:
+            raise GuardError(f"{where}: plan {plan!r} is not allowed ({' or '.join(sorted(allowed))})")
     # A create without a plan gets Render's default, which is paid for everything but static sites.
-    if method == "post" and len(segs) == 1 and plan is None and (
-            segs[0] in FREE_ONLY or (segs[0] == "services" and body.get("type") != "static_site")):
+    # The plan must be where Render reads it: top level for datastores, serviceDetails for services.
+    create = method == "post" and len(segs) == 1
+    if create and segs[0] in FREE_ONLY and body.get("plan") is None:
         raise GuardError(f"POST {path}: a create must name its plan")
+    if create and segs[0] == "services" and body.get("type") != "static_site" and details.get("plan") is None:
+        raise GuardError(f"POST {path}: a create must name its plan in serviceDetails")
     if "planId" in body:
         raise GuardError(f"{where}: planId is not allowed; a job runs on its service's plan")
     for src in (body, details):
@@ -276,8 +280,37 @@ def _check_cost(method: str, path: str, segs: list[str], body: dict, paid: bool)
         if isinstance(auto, dict) and (not isinstance(auto.get("max"), int) or auto["max"] > MAX_INSTANCES):
             raise GuardError(f"{where}: autoscaling max {auto.get('max')!r} is over {MAX_INSTANCES}")
     disk = body if segs[0] == "disks" else details.get("disk")
+    # A new disk is billed, so it needs --paid and an explicit size, whether it's made on its own or
+    # with its service.
+    new_disk = (create and segs[0] == "disks") or (segs[0] == "services" and isinstance(details.get("disk"), dict))
+    if new_disk and not paid:
+        raise GuardError(f"{where}: a disk needs --paid")
+    if new_disk and "sizeGB" not in disk:
+        raise GuardError(f"{where}: a disk must name its sizeGB")
     if isinstance(disk, dict) and "sizeGB" in disk and (not isinstance(disk["sizeGB"], int) or disk["sizeGB"] > MAX_DISK_GB):
         raise GuardError(f"{where}: disk sizeGB {disk['sizeGB']!r} is over {MAX_DISK_GB}")
+
+
+def _check_multipart(method: str, path: str, json_body: Any, form: Any, files: Any) -> None:
+    """Multipart must send only what the guard checks (`form`) and what's recorded: no JSON body
+    beside it, and `files` only as real uploads, `{field: (filename, content[, type])}`. httpx sends
+    `(None, value)` entries as plain fields the guard never sees, and a list may repeat a field."""
+    if form is None and files is None:
+        return
+    where = f"{method.upper()} {path}"
+    if json_body is not None:
+        raise GuardError(f"{where}: send either a JSON body or multipart form, not both")
+    if form is not None and not isinstance(form, dict):
+        raise GuardError(f"{where}: form must be a dict")
+    if files is not None:
+        if not isinstance(files, dict):
+            raise GuardError(f"{where}: files must be a dict, so no field is sent twice")
+        for k, v in files.items():
+            if not (isinstance(v, tuple) and 2 <= len(v) <= 3 and isinstance(v[0], str) and v[0]):
+                raise GuardError(f"{where}: files[{k!r}] must be (filename, content[, type]); "
+                                 "plain fields go in form")
+            if k in (form or {}):
+                raise GuardError(f"{where}: {k!r} is in both form and files")
 
 
 # -------------------------------------------------------------------------------------------- client
@@ -314,18 +347,26 @@ class Client:
         """`form` and `files` send multipart/form-data instead of JSON; the guard checks `form`
         as it would a JSON body."""
         method = method.lower()
+        _check_multipart(method, path, json_body, form, files)
         if method != "get":
             if not self.writes_allowed:
                 raise GuardError(f"{method.upper()} {path}: writes are off (owner check failed or --reads-only)")
             check_write(method, path, json_body if form is None else form, self.owner, self.ledger, params,
                         paid=self.paid, kept=self.kept)
-        for attempt in range(6):
+        sent = json_body
+        if form is not None or files is not None:
+            sent = dict(form or {}) | {k: f"<file {v[0]}>" for k, v in (files or {}).items()}
+        attempts = 6
+        for attempt in range(attempts):
             if form is not None or files is not None:
                 resp = self._http.request(method.upper(), path, params=params, data=form, files=files)
             else:
                 resp = self._http.request(method.upper(), path, params=params,
                                           json=json_body if json_body is not None else None)
-            if resp.status_code == 429:
+            # Every response is recorded, a 429 that's retried included, so each one is checked.
+            if record:
+                self._record(method, path, params, sent, resp)
+            if resp.status_code == 429 and attempt < attempts - 1:
                 # Ratelimit-Reset can be 0 while the limit still holds, so never wait less than the
                 # exponential backoff.
                 hinted = resp.headers.get("Retry-After") or resp.headers.get("Ratelimit-Reset") or "0"
@@ -341,11 +382,6 @@ class Client:
         remaining = resp.headers.get("Ratelimit-Remaining")
         if remaining is not None and remaining.isdigit() and int(remaining) <= 2:
             time.sleep(min(float(resp.headers.get("Ratelimit-Reset", "5") or 5), 120))
-        if record:
-            sent = json_body
-            if form is not None or files is not None:
-                sent = dict(form or {}) | {k: f"<file {v[0] if isinstance(v, tuple) else k}>" for k, v in (files or {}).items()}
-            self._record(method, path, params, sent, resp)
         return resp
 
     def _record(self, method, path, params, body, resp):
@@ -378,7 +414,9 @@ class Client:
         return resp.json() if resp.content else None
 
     def list_all(self, path: str, params: dict | None = None, limit: int = 100, max_pages: int = 20) -> list:
-        """Follow cursors; returns unwrapped items. Not recorded beyond the first page.
+        """Follow cursors; returns unwrapped items. Not recorded beyond the first page: this
+        gathers lists for the sweep and ownership checks, not conformance. The crawl records the
+        list operations themselves, and later pages are rare at 100 items a page.
 
         Raises ListError rather than return a partial list: the sweep reads an empty list as
         "nothing left", so a failed page must not look like the end of the list."""

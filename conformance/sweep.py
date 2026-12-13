@@ -11,7 +11,8 @@
 
 record.py calls sweep() at the end of every run, limited to that run.
 
-1. Every ledger entry (this run's, or with no run, every run's under conformance/out/) is deleted,
+1. Every ledger entry (this run's; with --run-id, only that run's; with neither, every run's under
+   conformance/out/, so don't run it bare while another run is going) is deleted,
    newest first, if it still exists and is proven to belong to the conformance workspace: its
    `ownerId` (or `owner.id`) matches, or, for kinds that carry no owner (webhooks, registry
    credentials), it appears in the list filtered to that workspace. No owner proof, no delete.
@@ -41,7 +42,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib import KEPT_NAME, NAME_PREFIX, OUT, Client, ListError, error_message, foreign_environments, make_client, verify_owner  # noqa: E402
-from scenarios import SUFFIXES  # noqa: E402
+from scenarios import SUFFIXES, run_id_problem  # noqa: E402
 
 # (list path, ledger kind). Children before parents: a project's environments go before it.
 KINDS = [
@@ -246,17 +247,28 @@ def _sweep(c: Client, prefix: str, extra_ledgers: list[Path], delete_unledgered:
     return len(left)
 
 
+def ledgers_to_load(out: Path, run_id: str | None, own_dir: Path) -> list[Path]:
+    """With a run ID, only that run's ledger: recovering one run must not delete another's ledgered
+    resources, which may still be in use. With none, every run's."""
+    if run_id:
+        return [p for p in [out / run_id / "ledger.jsonl"] if p.exists()]
+    return [p for p in out.glob("*/ledger.jsonl") if p.parent != own_dir]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--delete-unledgered", action="store_true",
                     help="also delete conformance- resources that no ledger lists")
     ap.add_argument("--run-id", help="also delete unledgered resources named exactly as this run names things")
     args = ap.parse_args()
+    if args.run_id and (problem := run_id_problem(args.run_id)):
+        print(problem, file=sys.stderr)
+        return 2
     run_dir = OUT / ("sweep-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S"))
     c = make_client(run_dir)
     verify_owner(c)
     c.writes_allowed = True
-    ledgers = [p for p in OUT.glob("*/ledger.jsonl") if p.parent != run_dir]
+    ledgers = ledgers_to_load(OUT, args.run_id, run_dir)
     # With no run of its own, only ledgered resources are deleted, unless a person names a run
     # (--run-id) or asks for every conformance- resource (--delete-unledgered).
     prefix = NAME_PREFIX + args.run_id + "-" if args.run_id else None

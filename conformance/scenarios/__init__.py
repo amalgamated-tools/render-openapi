@@ -12,6 +12,7 @@ cost the rest of the scenario. Anything the scenario depends on goes through `c.
 """
 from __future__ import annotations
 
+import re
 import time
 import traceback
 from typing import Any, Callable
@@ -34,6 +35,20 @@ SUFFIXES = {
     "pg-renamed", "prj", "prj-evg", "prj-renamed", "rgc", "rgc-renamed", "srv", "srv-evg",
     "srv-renamed", "web", "web-renamed", "whk",
 }
+
+
+# The first word of every suffix. A run ID ending in one of them would let names collide across
+# runs: run `x` names an env group `conformance-x-srv-evg`, which is run `x-srv`'s `evg`.
+_SUFFIX_HEADS = {s.split("-")[0] for s in SUFFIXES}
+
+
+def run_id_problem(run_id: str) -> str | None:
+    """Why run_id can't be used, or None. record.py and sweep.py --run-id both check it."""
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", run_id):
+        return f"run ID {run_id!r}: use lowercase letters, digits and single dashes"
+    if run_id.rsplit("-", 1)[-1] in _SUFFIX_HEADS:
+        return f"run ID {run_id!r} can't end in -{run_id.rsplit('-', 1)[-1]}, a resource name suffix"
+    return None
 
 
 def name(run_id: str, what: str) -> str:

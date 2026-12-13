@@ -637,3 +637,123 @@ def _x(status, upstream=(), patched=()):
 ])
 def test_possibly_fixed_needs_a_success(exchanges, patches, cls):
     assert check.classify(exchanges, patches, set(), []) == cls
+
+
+# ------------------------------------------------------------------------- review fixes (CodeOtter)
+
+@pytest.mark.parametrize("body,paid,allowed", [
+    # Every plan given is checked: a free top-level plan can't hide a paid serviceDetails one.
+    (WEB | {"plan": "free", "serviceDetails": {"plan": "standard"}}, False, False),
+    (WEB | {"plan": "free", "serviceDetails": {"plan": "starter"}}, False, False),
+    (WEB | {"plan": "standard", "serviceDetails": {"plan": "free"}}, False, False),
+    # A service's plan must be in serviceDetails, where Render reads it.
+    (WEB | {"plan": "free", "serviceDetails": {}}, False, False),
+    (WEB | {"serviceDetails": {"plan": "free"}}, False, True),
+])
+def test_every_plan_is_checked(tmp_path, body, paid, allowed):
+    led = lib.Ledger(tmp_path / "l.jsonl")
+    if allowed:
+        lib.check_write("post", "/services", body, OWN, led, paid=paid)
+    else:
+        with pytest.raises(lib.GuardError):
+            lib.check_write("post", "/services", body, OWN, led, paid=paid)
+
+
+@pytest.mark.parametrize("path,body,paid,allowed", [
+    ("/disks", {"name": "d", "sizeGB": 1, "mountPath": "/d", "serviceId": SRV_ID}, False, False),
+    ("/disks", {"name": "d", "mountPath": "/d", "serviceId": SRV_ID}, True, False),
+    ("/disks", {"name": "d", "sizeGB": 1, "mountPath": "/d", "serviceId": SRV_ID}, True, True),
+    ("/services", WEB | {"serviceDetails": {"plan": "starter", "disk": {"name": "d", "mountPath": "/d",
+                                                                         "sizeGB": 1}}}, False, False),
+    ("/services", WEB | {"serviceDetails": {"plan": "starter", "disk": {"name": "d", "mountPath": "/d"}}},
+     True, False),
+    ("/services", WEB | {"serviceDetails": {"plan": "starter", "disk": {"name": "d", "mountPath": "/d",
+                                                                         "sizeGB": 1}}}, True, True),
+])
+def test_disks_need_paid_and_a_size(tmp_path, path, body, paid, allowed):
+    led = lib.Ledger(tmp_path / "l.jsonl")
+    led.add(SRV_ID, "service", f"/services/{SRV_ID}", "x")
+    if allowed:
+        lib.check_write("post", path, body, OWN, led, paid=paid)
+    else:
+        with pytest.raises(lib.GuardError):
+            lib.check_write("post", path, body, OWN, led, paid=paid)
+
+
+@pytest.mark.parametrize("kw", [
+    # A plain field smuggled through files, which httpx sends but the guard never sees.
+    {"form": {"ownerId": OWN}, "files": {"ownerId": (None, OTHER)}},
+    {"files": {"file": ("render.yaml", b"x"), "ownerId": (None, OTHER)}},
+    {"form": {"ownerId": OWN}, "files": {"file": b"x"}},
+    # A JSON body that's checked but never sent.
+    {"json_body": {"ownerId": OWN}, "files": {"file": ("render.yaml", b"x")}},
+    # The same field twice.
+    {"form": {"ownerId": OWN}, "files": {"ownerId": ("o.txt", b"x")}},
+    {"form": {"ownerId": OWN}, "files": [("file", ("a.yaml", b"x")), ("file", ("b.yaml", b"y"))]},
+])
+def test_multipart_sends_only_what_the_guard_checked(tmp_path, kw):
+    fake = FakeRender({})
+    sent = []
+    fake.handle = lambda req: (sent.append(req), httpx.Response(200, json={"valid": True}))[1]
+    c = client(tmp_path, fake)
+    with pytest.raises(lib.GuardError):
+        c.request("post", "/blueprints/validate", **kw)
+    assert sent == []
+
+
+@pytest.mark.parametrize("statuses", [[429, 200], [429, 429, 429, 429, 429, 429]])
+def test_every_response_is_recorded_retries_included(tmp_path, statuses):
+    fake = FakeRender({})
+    replies = iter(statuses)
+    fake.handle = lambda req: httpx.Response(next(replies), json=[])
+    c = client(tmp_path, fake)
+    resp = c.request("get", "/owners")
+    assert resp.status_code == statuses[-1]
+    c._exchanges.close()
+    recorded = [json.loads(line)["status"] for line in (tmp_path / "exchanges.jsonl").read_text().splitlines()]
+    assert recorded == statuses
+
+
+@pytest.mark.parametrize("run_id", ["r1-srv", "r1-prj", "x-evg", "Bad_ID"])
+def test_sweep_refuses_a_run_id_record_would_refuse(run_id, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["sweep.py", "--run-id", run_id])
+    monkeypatch.setattr(sweep, "make_client", lambda *a, **k: pytest.fail("reached the network"))
+    assert sweep.main() == 2
+
+
+def test_sweep_with_run_id_loads_only_that_runs_ledger(tmp_path):
+    for run in ("run-a", "run-b"):
+        (tmp_path / run).mkdir()
+        lib.Ledger(tmp_path / run / "ledger.jsonl").add(f"srv-{run}", "service", f"/services/srv-{run}", "x")
+    own = tmp_path / "sweep-now"
+    assert sweep.ledgers_to_load(tmp_path, "run-a", own) == [tmp_path / "run-a" / "ledger.jsonl"]
+    assert sweep.ledgers_to_load(tmp_path, "run-c", own) == []
+    assert sorted(sweep.ledgers_to_load(tmp_path, None, own)) == [
+        tmp_path / "run-a" / "ledger.jsonl", tmp_path / "run-b" / "ledger.jsonl"]
+
+
+def test_sweep_with_run_id_deletes_only_that_runs_ledgered_service(tmp_path):
+    a, b = "srv-runaaaaaaaaaaaaaaa", "srv-runbbbbbbbbbbbbbbb"
+    fake = FakeRender({a: dict(kind="service", name="x", ownerId=OWN), b: dict(kind="service", name="y", ownerId=OWN)})
+    for run, sid in (("run-a", a), ("run-b", b)):
+        (tmp_path / run).mkdir()
+        lib.Ledger(tmp_path / run / "ledger.jsonl").add(sid, "service", f"/services/{sid}", "x")
+    c = client(tmp_path / "sweep-now", fake)
+    c.writes_allowed = True
+    sweep.sweep(c, "conformance-run-a-", sweep.ledgers_to_load(tmp_path, "run-a", tmp_path / "sweep-now"),
+                delete_named=True)
+    assert a not in fake.state and b in fake.state
+
+
+def test_judge_follows_a_path_item_ref():
+    doc = {
+        "openapi": "3.0.3", "info": {"title": "t", "version": "1"},
+        "paths": {"/a": {"$ref": "#/x-items/a"}},
+        "x-items": {"a": {"get": {"responses": {"200": {"description": "ok", "content": {"application/json": {
+            "schema": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}}}}}}}},
+    }
+    j = check.Judge(doc)
+    good = {"template": "/a", "method": "get", "status": 200, "bodyKind": "json", "body": {"id": "x"},
+            "contentType": "application/json"}
+    assert j.judge(good) == []
+    assert j.judge(good | {"body": {"id": 1}})  # the referenced schema is applied

@@ -262,20 +262,26 @@ class Judge:
 
     def judge(self, ex: dict) -> list[dict]:
         tmpl, method, status = ex["template"], ex["method"], str(ex["status"])
-        op = self.doc["paths"].get(tmpl, {}).get(method)
+        # A path item may be a $ref to one declared elsewhere; responses are pointed at where it lives.
+        item_ptr = f"#/paths/{esc(tmpl)}"
+        item = self.doc["paths"].get(tmpl, {})
+        while isinstance(item, dict) and "$ref" in item:
+            item_ptr = item["$ref"]
+            item = self.doc_resolve(item_ptr, follow=False)
+        op = item.get(method) if isinstance(item, dict) else None
         if op is None:
             return [{"section": "?", "path": "", "message": f"{method.upper()} {tmpl} is not in this spec"}]
         responses = op.get("responses", {})
         key = status if status in responses else (status[0] + "XX" if status[0] + "XX" in responses else None)
         if key is not None:
-            return self._body_errors(ex, f"#/paths/{esc(tmpl)}/{method}/responses/{key}")
+            return self._body_errors(ex, f"{item_ptr}/{method}/responses/{key}")
         declared = ", ".join(k for k in responses if k != "default")
         errors = [{"section": "E", "path": "", "message": f"status {status} not declared ({declared})"}]
         # An undeclared status is still held to the bodies the spec declares for its class (a 200
         # where it says 201 to the 201's, a 400 to the other 4xx error bodies, or `default`), the
         # closest one, so a documented status quirk can't hide an empty, non-JSON or misshapen
         # body. Declared responses of the class with no body impose none.
-        tried = [self._body_errors(ex, f"#/paths/{esc(tmpl)}/{method}/responses/{k}")
+        tried = [self._body_errors(ex, f"{item_ptr}/{method}/responses/{k}")
                  for k in responses if k[0] == status[0] or k == "default"]
         if tried:
             errors += min(tried, key=len)

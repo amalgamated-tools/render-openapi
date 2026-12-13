@@ -35,7 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib import OUT, Client, GuardError, ListError, die, make_client, now_iso, reserve_run_dir, unwrap, verify_owner  # noqa: E402
-from scenarios import ORDER, PAID_ORDER, SUFFIXES, name, run_teardown  # noqa: E402
+from scenarios import ORDER, PAID_ORDER, SUFFIXES, name, run_id_problem, run_teardown  # noqa: E402
 import sweep  # noqa: E402
 
 # list operationId -> (binding name, how to get it from an unwrapped list item).
@@ -261,16 +261,9 @@ class NeedIDs(str):
     """A reason an operation can't be called yet: the IDs it needs haven't been harvested."""
 
 
-# The first word of every scenario name suffix. A run ID ending in one of them would let the sweep
-# confuse runs: run `x` names a project `conformance-x-prj`, which is run `x-prj`'s prefix.
-_SUFFIX_HEADS = {s.split("-")[0] for s in SUFFIXES}
-
-
 def check_run_id(run_id: str) -> None:
-    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", run_id):
-        die(f"run ID {run_id!r}: use lowercase letters, digits and single dashes")
-    if run_id.rsplit("-", 1)[-1] in _SUFFIX_HEADS:
-        die(f"run ID {run_id!r} can't end in -{run_id.rsplit('-', 1)[-1]}, a resource name suffix")
+    if problem := run_id_problem(run_id):
+        die(problem)
 
 
 def main() -> int:
