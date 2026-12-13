@@ -87,6 +87,9 @@ LIST_SOURCES: dict[str, tuple[str, str]] = {
 
 # The conformance workspace's organization ID (`org-…`), for its audit logs. Optional.
 ORG_ENV = "RENDER_CONFORMANCE_ORG"
+# Only an organization Owner's Audit Log API key can read them; it's sent for that one read only.
+ORG_AUDIT_KEY_ENV = "RENDER_ORG_AUDIT_KEY"
+ORG_AUDIT_OP = "list-organization-audit-logs"
 
 # Streaming endpoints (WebSocket, server-sent events): a plain GET would hang or mean nothing.
 SKIP = {"subscribe-logs", "streamTaskRunsEvents"}
@@ -107,8 +110,9 @@ def binding_name(tmpl: str, param: str) -> str:
 
 
 class Crawl:
-    def __init__(self, c: Client, owners: list[str], samples: int):
+    def __init__(self, c: Client, owners: list[str], samples: int, by_op: dict[str, Client] | None = None):
         self.c, self.owners, self.samples = c, owners, samples
+        self.by_op = by_op or {}  # operations sent with another key
         self.pool: list[dict] = [{"ownerId": o} for o in owners]
         self.status: dict[str, str] = {}
 
@@ -246,7 +250,7 @@ class Crawl:
                         path = path.replace("{" + k + "}", str(v))
                     for q in qsets[: self.samples]:
                         try:
-                            resp = self.c.request("get", path, params=q)
+                            resp = self.by_op.get(op_id, self.c).request("get", path, params=q)
                         except GuardError as e:
                             codes.append(f"guard: {e}")
                             continue
@@ -343,7 +347,11 @@ def main() -> int:
         c.writes_allowed = False  # the crawl never writes
         if not args.no_crawl:
             print("== crawl")
-            crawl = Crawl(c, [c.owner] + args.read_owner, args.samples)
+            by_op = {}
+            audit_key = os.environ.get(ORG_AUDIT_KEY_ENV)
+            if audit_key and not args.reader:
+                by_op[ORG_AUDIT_OP] = c.reading_with(audit_key)
+            crawl = Crawl(c, [c.owner] + args.read_owner, args.samples, by_op)
             # No API response carries the organization's ID, so audit logs are read only when it's
             # given. It belongs to the conformance key's organization, not the reader key's.
             org = os.environ.get(ORG_ENV)

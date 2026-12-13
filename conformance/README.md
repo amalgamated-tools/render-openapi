@@ -120,7 +120,10 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    window, so if Render refuses with that limit the scenario skips rather than failing.
 
    The crawl reads organization audit logs when `RENDER_CONFORMANCE_ORG` holds the organization's
-   `org-…` ID. No API response includes it; copy it from the dashboard.
+   `org-…` ID and `RENDER_ORG_AUDIT_KEY` holds an Audit Log API key. No API response includes the
+   ID; copy it from the dashboard. Only an organization Owner can create that key (organization
+   settings, Audit Logs), and the workspace's scoped key gets a `403` here. The crawl sends the
+   audit key for that one read only, through a copy of the client that can't write.
 2. **Read crawl**: every `GET` in `openapi.json`. It starts with operations that have no path
    parameters, and fills the others from IDs found in earlier responses. It stays within the
    conformance workspace (and any `--read-owner`). `out/<run>/crawl.json` says why any operation

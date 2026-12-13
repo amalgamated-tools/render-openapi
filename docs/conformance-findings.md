@@ -48,12 +48,10 @@ sandbox group, and `20261213-212403-7398`) and workflows (`20261213-214753-d1e6`
 
 ### Coverage across every run
 
-Of the 275 operations in `openapi.json`, 256 have had at least one `2xx` response in some run.
-The other 19:
+Of the 275 operations in `openapi.json`, 257 have had at least one `2xx` response in some run.
+The other 18:
 
-- **Never called (13).** Organization audit logs:
-  they need the organization's `org-…` ID, which no API response the harness reads includes. Blueprint update and delete, and member update and
-  remove, which no scenario creates a target for; maintenance update and trigger, which need a
+- **Never called (12).** Blueprint update and delete, and member update and remove, which no scenario creates a target for; maintenance update and trigger, which need a
   scheduled maintenance run; Postgres failover and recovery; deleting the log and metrics streams;
   and the two streaming endpoints, `GET /logs/subscribe` and `GET /task-runs/events`.
 - **Called, but never succeeded (6).** Reading the workspace's log and metrics streams gets `404`

@@ -1174,3 +1174,21 @@ def test_wait_for_records_every_poll_and_returns_the_one_that_ended_it(tmp_path,
     c._exchanges.flush()
     rows = [json.loads(l) for l in (c.run_dir / "exchanges.jsonl").read_text().splitlines()]
     assert [r["body"]["status"] for r in rows] == ["creating", "creating", "available"]
+
+
+def test_reading_with_sends_its_own_key_records_to_the_run_and_cannot_write(tmp_path):
+    base = lib.Client(api_key="main-key", owner=OWN, run_dir=tmp_path, spec=SPEC,
+                      ledger=lib.Ledger(tmp_path / "ledger.jsonl"))
+    base.writes_allowed, base.paid = True, True
+    other = base.reading_with("audit-key")
+    seen = []
+    other._http = httpx.Client(base_url=lib.DEFAULT_BASE_URL, headers=other._http.headers, transport=httpx.MockTransport(
+        lambda r: seen.append(r.headers["authorization"]) or httpx.Response(200, json=[])))
+    other.request("get", "/organizations/org-dc0agdm417fc73bndadg/audit-logs")
+    assert seen == ["Bearer audit-key"]
+    assert base.api_key == "main-key" and base.writes_allowed and base.paid
+    with pytest.raises(lib.GuardError, match="writes are off"):
+        other.request("post", "/services", json_body={})
+    rows = [json.loads(l) for l in (tmp_path / "exchanges.jsonl").read_text().splitlines()]
+    assert [r["operationId"] for r in rows] == ["list-organization-audit-logs"]
+    assert "audit-key" not in (tmp_path / "exchanges.jsonl").read_text()

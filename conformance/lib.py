@@ -11,7 +11,7 @@ import os
 import re
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace as dataclass_replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -545,6 +545,10 @@ class Client:
         if remaining is not None and remaining.isdigit() and int(remaining) <= 2:
             time.sleep(min(float(resp.headers.get("Ratelimit-Reset", "5") or 5), 120))
         return resp
+
+    def reading_with(self, api_key: str) -> "Client":
+        """A copy that sends another key and can only read. It records to the same run."""
+        return dataclass_replace(self, api_key=api_key, writes_allowed=False, paid=False, kept=set())
 
     def _record(self, method, path, params, body, resp):
         tmpl = self.spec.template(method, path)
