@@ -98,6 +98,15 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    connect tokens, and B starts from A's snapshot and checks the file. The guard allows only the
    run's own resources inside the group. Commands and files go to the sandbox with its short-lived
    token, never the API key, and aren't recorded.
+
+   `--paid` also runs `workflows`. It creates a workflow from
+   [render-conformance-workflow](https://github.com/amalgamated-tools/render-conformance-workflow),
+   builds a version at one pinned commit, runs a task to its result, cancels a running task, sends
+   a signal to a sleeping flow and waits for it to succeed, reads that flow's steps and the failed
+   first try of one, and cancels a second flow while it sleeps. The workflow is deleted at
+   teardown. The guard allows a workflow only from that repo with no env vars, a version only at
+   that commit (`lib.WORKFLOW_COMMIT`), and runs only of this run's workflow. To change the
+   workflow's code, push to that repo and update the commit.
 2. **Read crawl**: every `GET` in `openapi.json`. It starts with operations that have no path
    parameters, and fills the others from IDs found in earlier responses. It stays within the
    conformance workspace (and any `--read-owner`). `out/<run>/crawl.json` says why any operation
@@ -194,7 +203,7 @@ schema, so a schema failure here means its types are wrong, not that it crashes.
 - A scheduled GitHub Action. It would need the scoped key and the owner ID as secrets. Add it once
   a few manual runs show cleanup is reliable.
 - Write operations with no scenario: those that need a resource the harness won't create
-  (workflows, sandboxes, Blueprint syncs), paid Postgres (failover, point-in-time recovery), and
+  (Blueprint syncs, dedicated IPs), paid Postgres (failover, point-in-time recovery), and
   paid operations when `--paid` isn't given. They appear under "Not exercised".
 - Build sources, unless the key has the `buildsources.read_write` scope. Without it the scenario's
   `POST /build-sources` is refused with a `403` and the rest of that part is skipped. The dashboard

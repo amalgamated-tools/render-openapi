@@ -19,6 +19,11 @@ Dropping `results` from `required` makes it optional, and the generated decoder 
 Measured 2026-11 against a sample workflow: a failed run (4 attempts) returned `"results": null`;
 a succeeded one returned `[49]`.
 
+Each of its `attempts` also has a `results`, which is optional but not nullable, and the live API
+sends `"results": null` there on every attempt, even on a completed run whose top-level `results`
+holds the value. Marking it `nullable` lets it decode as nil. Measured 2026-12-13 by the conformance
+harness: a completed `square(7)` run (top-level `[49]`) and a running then canceled `wait` run.
+
 Runs after flatten-path-refs.py in patch.sh. Idempotent.
 """
 import json
@@ -48,6 +53,12 @@ def main():
             required.remove("results")
         elif "results" not in schema.get("properties", {}):
             print("  warn: GET /task-runs/{taskRunId} has no `results`, spec may have changed", file=sys.stderr)
+        attempt = schema.get("properties", {}).get("attempts", {}).get("items", {}).get("properties", {})
+        if "results" in attempt:
+            attempt["results"]["nullable"] = True
+        else:
+            print("  warn: GET /task-runs/{taskRunId} attempts have no `results`, spec may have changed",
+                  file=sys.stderr)
 
     with open(path, "w") as f:
         json.dump(spec, f, indent=2)

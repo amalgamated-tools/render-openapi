@@ -63,6 +63,7 @@ The spec marks these required and non-nullable. A strict decoder fails the whole
 | `postgres.ipAllowList`, `postgresDetail.ipAllowList`, `keyValue.ipAllowList`, `keyValueDetail.ipAllowList` | `null` when external access is off | 2026-12-12: now `[]`, so this looks fixed | `relax-nullable.py` |
 | `GET /logs` → `logs` | `null` when the window has no entries | 2026-12-12: now `[]`, so this looks fixed | `relax-nullable.py` |
 | `GET /task-runs/{id}` → `results` | `null` for any run that returned nothing: failed, canceled, pending or running | 2026-11 | `workflow-quirks.py` |
+| `GET /task-runs/{id}` → `attempts[].results` | `null` on every attempt, even on a completed run whose top-level `results` holds the value | 2026-12-13: a completed `square(7)` run (top-level `[49]`) and a canceled `wait` run | `workflow-quirks.py` |
 | Webhook `eventFilter` | `null` when the webhook gets every event | 2026-12-13: still `null` | `webhook-quirks.py` |
 | `GET /logs/streams/resource` (the whole body) | `null` instead of `[]` when nothing matches | 2026-12-12: still `null` | `stream-quirks.py` |
 | `GET /logs/values` (the whole body) | `null` instead of `[]` when the window has no values | 2026-12-13 | `stream-quirks.py` |

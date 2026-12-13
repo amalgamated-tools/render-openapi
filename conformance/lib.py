@@ -221,6 +221,11 @@ KEPT_WRITES = frozenset({
 # sandbox the run loses track of therefore ends itself within MAX_SANDBOX_SECONDS. Snapshots
 # must name a lifetime, so a lost one expires.
 SANDBOX_PLAN = "1c-2g"
+
+# A workflow runs whatever code it builds, and that code picks its tasks' plans, so a run may only
+# build this repo at this commit (its tasks use the starter plan and short timeouts).
+WORKFLOW_REPO = "https://github.com/amalgamated-tools/render-conformance-workflow"
+WORKFLOW_COMMIT = "df6c0aa6fa5df79d234a76fc63ab502e09c6ae16"
 MAX_SANDBOX_SECONDS = 900
 MAX_IDLE_SECONDS = 300
 MAX_SNAPSHOT_TTL = 86400
@@ -331,6 +336,11 @@ def _check_cost(method: str, path: str, segs: list[str], body: dict, paid: bool)
         raise GuardError(f"POST {path}: a create must name its plan in serviceDetails")
     if method == "post" and segs == ["sandboxes"]:
         _check_sandbox(where, body, paid)
+    if segs[0] == "workflows" and method in ("post", "patch"):
+        _check_workflow(where, method, body, paid)
+    if method == "post" and segs == ["workflowversions"] and body.get("commit") != WORKFLOW_COMMIT:
+        raise GuardError(f"{where}: a workflow version must build commit {WORKFLOW_COMMIT}, "
+                         f"not {body.get('commit')!r}")
     if method == "post" and len(segs) == 3 and segs[0] == "sandboxes" and segs[2] == "snapshots":
         ttl = body.get("ttlSeconds")
         if not isinstance(ttl, int) or isinstance(ttl, bool) or not 0 < ttl <= MAX_SNAPSHOT_TTL:
@@ -362,6 +372,21 @@ def _check_cost(method: str, path: str, segs: list[str], body: dict, paid: bool)
 
 def _bounded(v: Any, low: int, high: int) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and low <= v <= high
+
+
+def _check_workflow(where: str, method: str, body: dict, paid: bool) -> None:
+    """A workflow's tasks bill while they run, so --paid, and only WORKFLOW_REPO's code: its build
+    config must name that repo (a create must give one), with no env vars or env groups."""
+    if not paid:
+        raise GuardError(f"{where}: workflows run billed tasks; pass --paid")
+    bc = body.get("buildConfig")
+    if bc is None and method == "post":
+        raise GuardError(f"{where}: a create must give buildConfig with repo {WORKFLOW_REPO}")
+    if bc is not None and (not isinstance(bc, dict) or bc.get("repo") != WORKFLOW_REPO):
+        raise GuardError(f"{where}: buildConfig.repo must be {WORKFLOW_REPO}, not {bc!r:.200}")
+    for k in ("envVars", "envGroups", "executionSourceId"):
+        if k in body:
+            raise GuardError(f"{where}: {k} is not allowed on a workflow")
 
 
 def _check_sandbox(where: str, body: dict, paid: bool) -> None:
