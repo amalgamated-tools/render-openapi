@@ -21,10 +21,12 @@ gets the same fixes. It's the shared input for:
 |---|---|
 | `upstream.json` | Render's spec as published, pretty-printed. Never edited by hand. |
 | `openapi.json` | `upstream.json` with every patch applied. Generate SDKs from this. |
+| `openapi-rust.json` | `openapi.json` with the extra edits [progenitor](https://github.com/oxidecomputer/progenitor) needs. Generate Rust clients from this. |
+| `Scripts/rust-spec.py` | Derives `openapi-rust.json` from `openapi.json`. The docstring lists each edit. |
 | `Scripts/*.py` | One patch each. The docstring says what it fixes and how it was found. |
 | `Scripts/patch.sh` | Applies the patches, in order, to a spec file. |
 | `Scripts/update.sh` | Downloads the live spec into `upstream.json` and rebuilds `openapi.json`. |
-| `Scripts/check.sh` | Confirms `openapi.json` is exactly what the patches produce, and that they're idempotent. |
+| `Scripts/check.sh` | Confirms `openapi.json` and `openapi-rust.json` are exactly what the scripts produce, and that the patches are idempotent. |
 | `conformance/` | Calls the live API and reports which patches are still needed, what's drifted, and what breaks the official SDK. See its README. |
 
 ## Using it
@@ -36,7 +38,27 @@ curl -sSfL -o openapi.json \
   https://github.com/amalgamated-tools/render-openapi/releases/download/2026.12.12/openapi.json
 ```
 
-Releases are tagged by date. A new one is published whenever `openapi.json` changes on `main`,
+For Rust, download `openapi-rust.json` instead. Only releases after `2026.12.13` include it:
+
+```sh
+curl -sSfL -o openapi-rust.json \
+  "https://github.com/amalgamated-tools/render-openapi/releases/download/${TAG:?Set TAG to a release after 2026.12.13}/openapi-rust.json"
+```
+
+It differs from `openapi.json` in four ways, because progenitor allows one success type and one
+error type per operation and doesn't support some request and response kinds:
+
+- The blueprint upload (`multipart/form-data`), the task-run event stream (server-sent events) and
+  the log subscription (WebSocket) are left out. Write these by hand.
+- Open enums (`anyOf` of an enum and a plain string) are `oneOf`, which progenitor turns into an enum
+  with a `String` fallback.
+- `POST /services/{serviceId}/deploys` has no body-less `202`; handle it as an unexpected response.
+- Body-less error responses next to ones with a body get the shared `error` schema.
+
+These live in a separate file because they would change what other generators produce from
+`openapi.json`.
+
+Releases are tagged by date. A new one is published whenever `openapi.json` or `openapi-rust.json` changes on `main`,
 whether from an upstream change or a new patch. The release notes list the operations added and
 removed since the previous release.
 
@@ -77,6 +99,7 @@ to `Scripts/patch.sh`, then rebuild:
 
 ```sh
 cp upstream.json openapi.json && Scripts/patch.sh openapi.json
+Scripts/rust-spec.py openapi.json openapi-rust.json
 Scripts/check.sh
 ```
 
