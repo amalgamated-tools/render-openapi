@@ -59,8 +59,9 @@ The other 23:
 - **Called, but never succeeded (6).** Reading the workspace's log and metrics streams gets `404`
   because none is set. Setting them gets `400` because Render tests the connection, and the
   harness's dummy endpoints can't be reached. `POST /postgres/{id}/export` gets `400` ("database is
-  a free tier database"). `POST /disks/{id}/snapshots/restore` gets `400` because the kept disk has
-  no snapshot yet. It should succeed once Render takes the disk's first daily snapshot.
+  a free tier database"). `POST /disks/{id}/snapshots/restore` was called once, by an early version
+  of the `disk_restore` scenario with a made-up key ("failed to decode snapshot key"). The scenario
+  now skips the restore until the kept disk has a real snapshot, which Render takes daily.
 
 ## Every difference seen
 
