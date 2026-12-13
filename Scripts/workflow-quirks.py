@@ -4,8 +4,9 @@
 `GET /workflows`, `GET /workflowversions` and `GET /tasks` answer JSON `null`, not `[]`, for a
 workspace with none. The spec says each is an array, so every generated decoder threw on any
 workspace without workflows. Marking those responses `nullable` lets them decode as nil, the same
-fix stream-quirks.py makes for `GET /logs/streams/resource`. Measured 2026-12-13 by the
-conformance harness on an empty workspace; `/task-runs`, `/flows` and `/flow-runs` answered `[]`
+fix stream-quirks.py makes for `GET /logs/streams/resource`. `GET /workflows` was first measured
+2026-12-12 against the demo workspace; all three were measured 2026-12-13 by the conformance
+harness on an empty workspace; `/task-runs`, `/flows` and `/flow-runs` answered `[]`
 there, so they're left alone.
 
 `GET /task-runs/{taskRunId}`, on a run that has no results:
@@ -41,13 +42,12 @@ def main():
             "application/json"]["schema"]
     except KeyError:
         print("  warn: GET /task-runs/{taskRunId} not found, spec may have changed", file=sys.stderr)
-        return
-
-    required = schema.get("required", [])
-    if "results" in required:
-        required.remove("results")
-    elif "results" not in schema.get("properties", {}):
-        print("  warn: GET /task-runs/{taskRunId} has no `results`, spec may have changed", file=sys.stderr)
+    else:
+        required = schema.get("required", [])
+        if "results" in required:
+            required.remove("results")
+        elif "results" not in schema.get("properties", {}):
+            print("  warn: GET /task-runs/{taskRunId} has no `results`, spec may have changed", file=sys.stderr)
 
     with open(path, "w") as f:
         json.dump(spec, f, indent=2)
