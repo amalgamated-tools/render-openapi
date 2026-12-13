@@ -129,11 +129,11 @@ The general rule (treat response enums as open) covers these and any others.
 
 | Operation | Spec says | API returns | Live | Fix |
 |---|---|---|---|---|
-| `GET /env-groups` | A bare array of `envGroupMeta` | The usual cursor envelope, `[{"cursor", "envGroup": {...}}]`, like every other list | 2026-12-12: still the envelope | `envelope-env-groups.py` |
-| `GET /metrics/bandwidth-sources` | `{data: [...]}` with a labels object and integer timestamps | The same top-level array of series as every other metrics endpoint: `[{labels: [{field, value}], values: [{timestamp, value}], unit}]` | 2026-11 | `metrics-quirks.py` |
-| `POST /services/{id}/headers` | `{"headers": header}` | The bare header object | 2026-08 | **Client code**: read the bare object, or re-read the list |
-| `PATCH /services/{id}/routes/{routeId}` | `{"headers": route}` (the key looks copied from the headers endpoint) | The bare route object | 2026-08 | **Client code**, as above |
-| `PUT /services/{id}/secret-files/{name}` | A secret file | An env-var shape, `{"key", "value"}` | 2026-08 | **Client code**: don't rely on the body; use what you sent |
+| `GET /env-groups` | A bare array of `envGroupMeta` | The usual cursor envelope, `[{"cursor", "envGroup": {...}}]`, like every other list | 2026-12-13: still the envelope | `envelope-env-groups.py` |
+| `GET /metrics/bandwidth-sources` | `{data: [...]}` with a labels object and integer timestamps | The same top-level array of series as every other metrics endpoint: `[{labels: [{field, value}], values: [{timestamp, value}], unit}]` | 2026-12-13: still the array |  `metrics-quirks.py` |
+| `POST /services/{id}/headers` | `{"headers": header}` | The bare header object | 2026-12-13: still bare. A validator can't catch it, because the spec doesn't require `headers` | **Client code**: read the bare object, or re-read the list |
+| `PATCH /services/{id}/routes/{routeId}` | `{"headers": route}` (the key looks copied from the headers endpoint) | The bare route object | 2026-12-13: still bare | **Client code**, as above |
+| `PUT /services/{id}/secret-files/{name}` | A secret file | An env-var shape, `{"key", "value"}` | 2026-12-13: now a secret file, `{name, content}`, so this looks fixed | **Client code** until confirmed again: don't rely on the body; use what you sent |
 | `GET /task-runs/events` (server-sent events) | A small event object | The whole task run, the same shape as `GET /task-runs/{id}` | 2026-11 | **Client code**: decode only `id` and `status` |
 
 `deployWithCursor` marks neither `deploy` nor `cursor` as required, though the API always sends
@@ -148,9 +148,11 @@ error handling the spec documents for that operation.
 | Operation | Spec | API | Live | Fix |
 |---|---|---|---|---|
 | `GET /disks/{diskId}/snapshots` | `201` (on a GET) | `200` | 2026-11 | `disk-quirks.py` |
-| `PUT /services/{id}/secret-files/{name}` | `201` | `200` | 2026-08 | **Client code**: accept any 2xx |
-| `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | 2026-08 | **Client code**: accept any 2xx |
+| `PUT /services/{id}/secret-files/{name}` | `201` | `200` | 2026-12-13: still `200` | **Client code**: accept any 2xx |
+| `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | 2026-12-13: still `200` | **Client code**: accept any 2xx |
 | `GET /services/{id}/routes`, `GET /services/{id}/headers` on a service that isn't a static site | `406` | `400` "invalid service type. Only static sites have routes" | 2026-08 | **Client code**: routes and headers exist only on static sites |
+| `DELETE /environments/{id}` on a project's last environment | a refusal should be a `4xx` | `500 internal server error`. Deleting the project afterwards works and removes the environment. | 2026-12-13 | **Client code**: delete the project instead of its last environment |
+| Most operations, with a key that lacks access | `403` not documented on most operations (e.g. `GET /build-sources`, the Postgres `connection-info`, `credentials`, `export` and `query/*` endpoints) | `403` | 2026-12-13 | **Client code**: treat `403` as a permissions error on any operation |
 | `GET /services/{id}/instances` on a cron job | not documented (`200`, `401`, `404`, `429`, `500`, `503`) | `400` "cannot list instances for cronjobs" | 2026-12-12 | **Client code**: don't list instances for cron jobs, or handle a `400` |
 
 Since fixed in the spec: `POST /environments/{id}/resources` used to be documented as `200` while
@@ -172,7 +174,7 @@ successes, `201` for a new deploy and `202` when there's nothing to build, so ha
 | `GET /metrics/active-connections` | Takes no `service` parameter. It's a datastore metric. | 2026-08 | Spec is right |
 | `GET /logs` | `startTime` more than 30 days ago gets `400` | 2026-12-12 | Not in the spec; clamp the window |
 | `GET /logs`, `GET /logs/values` | `resource` is optional in the spec, but a request with only `ownerId` gets `400 must specify at least one resource in filters` | 2026-12-13 | **Client code**: always send at least one `resource` |
-| `GET /metrics/http-latency` | `quantile` is optional in the spec, but a request without it gets `400 required parameter [quantile] not present` | 2026-12-13 | **Client code**: always send a `quantile` |
+| `GET /metrics/http-latency` | `quantile` is optional in the spec, but a request without it gets `400 required parameter [quantile] not present`. With one, the `200` body matches the spec | 2026-12-13 | **Client code**: always send a `quantile` |
 
 ## G. Unions without a discriminator
 
