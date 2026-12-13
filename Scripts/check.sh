@@ -26,4 +26,13 @@ if ! cmp -s "$TMP/openapi.json" "$TMP/twice.json"; then
   exit 1
 fi
 
+"$ROOT/Scripts/rust-spec.py" "$ROOT/openapi.json" "$TMP/openapi-rust.json" > /dev/null
+if ! cmp -s "$TMP/openapi-rust.json" "$ROOT/openapi-rust.json"; then
+  echo "!!! openapi-rust.json doesn't match what Scripts/rust-spec.py produces from openapi.json." >&2
+  echo "    Run: Scripts/rust-spec.py openapi.json openapi-rust.json" >&2
+  diff <(jq -S . "$ROOT/openapi-rust.json") <(jq -S . "$TMP/openapi-rust.json") | head -40 >&2 || true
+  exit 1
+fi
+
 echo "openapi.json matches upstream.json + Scripts/patch.sh, and the patches are idempotent."
+echo "openapi-rust.json matches openapi.json + Scripts/rust-spec.py."
