@@ -166,11 +166,22 @@ def documented_ops() -> dict[str, set[tuple[str, str]]]:
     return dict(out)
 
 
-def is_documented(quirks: set[tuple[str, str]], status: int, errors: list[dict]) -> bool:
+# The schema errors each body-shape row of docs/api-accommodations.md stands for, as patterns
+# matched against "<JSON path> <message>". The doc describes shapes in prose, so a row excuses only
+# what is listed here: an operation with a body row but no entry has every schema error counted as
+# new drift. None is listed today. The rows' shapes either pass the patched spec (the bare header and
+# route objects: the spec doesn't require `headers`), look fixed (the secret file), or aren't
+# validated (the task-run event stream). Add an entry when a row's shape shows up as an error.
+BODY_ERRORS: dict[str, list[str]] = {}
+
+
+def is_documented(quirks: set[tuple[str, str]], status: int, errors: list[dict],
+                  body_errors: list[str] = ()) -> bool:
     """Whether every one of an exchange's errors is a documented quirk of its operation, each error
     judged on its own: an undeclared status needs a status quirk for that status, even when the
-    operation also has a body quirk; a schema failure needs a body quirk and a 2xx; an empty or
-    non-JSON body, or an operation the spec lacks, is never covered (the body rows describe JSON)."""
+    operation also has a body quirk; a schema failure needs a body quirk, a 2xx, and a match among
+    `body_errors` (the operation's BODY_ERRORS patterns); an empty or non-JSON body, or an
+    operation the spec lacks, is never covered (the body rows describe JSON)."""
     keys = {str(status)} | ({"2XX"} if 200 <= status < 300 else set())
     kinds = {k for s, k in quirks if s in keys}
     for e in errors:
@@ -180,7 +191,7 @@ def is_documented(quirks: set[tuple[str, str]], status: int, errors: list[dict])
         elif e.get("section") == "?" or msg.startswith(("empty body", "non-JSON body")):
             ok = False
         else:
-            ok = "body" in kinds
+            ok = "body" in kinds and any(re.search(p, f"{e['path']} {msg}") for p in body_errors)
         if not ok:
             return False
     return True
@@ -254,12 +265,24 @@ class Judge:
             return [{"section": "?", "path": "", "message": f"{method.upper()} {tmpl} is not in this spec"}]
         responses = op.get("responses", {})
         key = status if status in responses else (status[0] + "XX" if status[0] + "XX" in responses else None)
-        if key is None:
-            declared = ", ".join(k for k in responses if k != "default")
-            return [{"section": "E", "path": "", "message": f"status {status} not declared ({declared})"}]
+        if key is not None:
+            return self._body_errors(ex, f"#/paths/{esc(tmpl)}/{method}/responses/{key}")
+        declared = ", ".join(k for k in responses if k != "default")
+        errors = [{"section": "E", "path": "", "message": f"status {status} not declared ({declared})"}]
+        # An undeclared success (200 where the spec says 201) is still a success: its body is held
+        # to the declared successes' bodies, the closest one, so a documented status quirk can't
+        # hide an empty, non-JSON or misshapen body. Declared successes with no body impose none.
+        if status.startswith("2"):
+            tried = [self._body_errors(ex, f"#/paths/{esc(tmpl)}/{method}/responses/{k}")
+                     for k in responses if k.startswith("2")]
+            if tried:
+                errors += min(tried, key=len)
+        return errors
+
+    def _body_errors(self, ex: dict, resp_ptr: str) -> list[dict]:
+        """The body's failures against the response at resp_ptr; none if it declares no JSON body."""
         # A response may be a $ref (e.g. #/components/responses/500InternalServerError); point the
         # validator at wherever the response object actually lives.
-        resp_ptr = f"#/paths/{esc(tmpl)}/{method}/responses/{key}"
         while "$ref" in (r := self.doc_resolve(resp_ptr, follow=False)):
             resp_ptr = r["$ref"]
         content = (r.get("content") or {}).get("application/json")
@@ -321,6 +344,8 @@ def main() -> int:
     run = Path(sys.argv[1]) if len(sys.argv) > 1 else latest_recording()
     exchanges = [json.loads(l) for l in (run / "exchanges.jsonl").read_text().splitlines() if l.strip()]
     exchanges = [e for e in exchanges if e.get("template")]
+    if not exchanges:
+        sys.exit(f"{run}: no recorded exchanges to check")
     upstream = json.loads((ROOT / "upstream.json").read_text())
     patched = json.loads((ROOT / "openapi.json").read_text())
     judges = {"upstream": Judge(upstream), "patched": Judge(dropped_required_nullable(patched, upstream))}
@@ -350,7 +375,8 @@ def main() -> int:
         up_fail = any(x["upstream"] for x in op["exchanges"])
         pa_fail = any(x["patched"] for x in op["exchanges"])
         quirk = known.get(f"{method} {norm(tmpl)}", set())
-        documented = all(is_documented(quirk, x["status"], x["patched"]) for x in op["exchanges"] if x["patched"])
+        excused = BODY_ERRORS.get(f"{method} {norm(tmpl)}", [])
+        documented = all(is_documented(quirk, x["status"], x["patched"], excused) for x in op["exchanges"] if x["patched"])
         refused = all(x["status"] == 403 for x in op["exchanges"])
         op["class"] = ("refused by the key" if refused else "documented drift" if pa_fail and documented else "new drift" if pa_fail else "patch still needed" if up_fail
                        else "possibly fixed" if op["patches"] else "conforms")

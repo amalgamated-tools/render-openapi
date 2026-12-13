@@ -18,7 +18,8 @@ record.py calls sweep() at the end of every run, limited to that run.
    ledgered; a project holding any other environment is left alone, in this pass and the next.
 2. Resources in the workspace named exactly as this run names things (`conformance-<run-id>-<suffix>`,
    suffixes from scenarios.SUFFIXES) are deleted too: a create that succeeded just before a crash
-   never reached the ledger. A project found this way has no ledgered environments, so it goes
+   never reached the ledger. record.py refuses to start if any such name is already taken, so a
+   name never adopts a resource from before the run. A project found this way has no ledgered environments, so it goes
    only if it has none. Other `conformance-` resources belong to some other run (perhaps one
    still going, or the free database scenarios/postgres.py leaves alone), so they're only listed,
    unless --delete-unledgered is given.
@@ -52,6 +53,14 @@ KINDS = [
 LIST_PATH = {kind: path for path, kind in KINDS}
 
 
+def _entry_id(item, path: str) -> str:
+    """The ID of one entry of an inventory list. An entry with none can't be judged, and dropping
+    it could hide the very resource being looked for, so it fails the list."""
+    if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]:
+        raise ListError(f"GET {path}: an entry with no usable ID ({type(item).__name__})")
+    return item["id"]
+
+
 def _owner_of(item: dict) -> str | None:
     owner = item.get("owner")
     return item.get("ownerId") or (owner.get("id") if isinstance(owner, dict) else None)
@@ -66,8 +75,8 @@ class Owned:
 
     def listed(self, list_path: str) -> set[str]:
         if list_path not in self._listed:
-            self._listed[list_path] = {x["id"] for x in self.c.list_all(list_path, {"ownerId": self.c.owner})
-                                       if isinstance(x, dict) and "id" in x}
+            self._listed[list_path] = {_entry_id(x, list_path)
+                                       for x in self.c.list_all(list_path, {"ownerId": self.c.owner})}
         return self._listed[list_path]
 
     def check(self, kind: str, id: str, path: str) -> bool:
@@ -113,10 +122,17 @@ def _leftovers(c: Client, prefix: str | None) -> list[tuple[str, str, str]]:
     out = []
     for path, kind in KINDS:
         for item in c.list_all(path, {"ownerId": c.owner}):
-            if isinstance(item, dict) and _matches(str(item.get("name", "")), prefix):
-                if _owner_of(item) in (None, c.owner):
-                    out.append((kind, item["id"], item["name"]))
+            id = _entry_id(item, path)
+            if _matches(str(item.get("name", "")), prefix) and _owner_of(item) in (None, c.owner):
+                out.append((kind, id, item["name"]))
     return out
+
+
+def names_in_use(c: Client, prefix: str) -> list[tuple[str, str, str]]:
+    """Resources already named as a run with this prefix will name its own. record.py refuses to
+    start over any of them: the sweep's name pass would take them for this run's leftovers. Raises
+    ListError if the workspace can't be inventoried."""
+    return _leftovers(c, prefix)
 
 
 def _delete_project(c: Client, pid: str) -> bool:

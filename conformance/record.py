@@ -34,7 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import OUT, Client, GuardError, die, make_client, now_iso, reserve_run_dir, unwrap, verify_owner  # noqa: E402
+from lib import OUT, Client, GuardError, ListError, die, make_client, now_iso, reserve_run_dir, unwrap, verify_owner  # noqa: E402
 from scenarios import ORDER, SUFFIXES, name, run_teardown  # noqa: E402
 import sweep  # noqa: E402
 
@@ -305,6 +305,15 @@ def main() -> int:
         print(f"workspace {c.owner}: {named[0].get('name')!r}" if named else f"workspace {c.owner}: not visible to this key")
     else:
         print(f"workspace {c.owner}: {verify_owner(c).get('name')!r}")
+        # The sweep deletes unledgered resources by this run's names, so those names must be free
+        # before the run writes anything. Run IDs are random by default; a chosen one may not be.
+        try:
+            taken = sweep.names_in_use(c, name(run_id, ""))
+        except ListError as e:
+            die(f"couldn't check the workspace for this run's names: {e}")
+        if taken:
+            die(f"run ID {run_id!r}: the workspace already has "
+                + ", ".join(f"{k} {i} {n}" for k, i, n in taken) + "; pick another run ID")
         c.writes_allowed = True
 
     failed = []

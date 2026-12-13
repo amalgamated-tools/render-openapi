@@ -19,6 +19,7 @@ sys.path.insert(0, str(HERE))
 
 import check  # noqa: E402
 import lib  # noqa: E402
+import record  # noqa: E402
 import runs  # noqa: E402
 import scenarios  # noqa: E402
 import sweep  # noqa: E402
@@ -32,6 +33,7 @@ PREFIX = scenarios.name(RUN, "")
 # Ledger IDs must look like Render IDs (lib.ID_RE) or the guard won't recognise them in paths.
 PRJ, ENV_MINE, ENV_FOREIGN = "prj-aaaaaaaaaaaaaaaa", "evm-aaaaaaaaaaaaaaaa", "evm-ffffffffffffffff"
 SRV = "srv-aaaaaaaaaaaaaaaa"
+WHK = "whk-aaaaaaaaaaaaaaaa"
 
 
 class FakeRender:
@@ -245,6 +247,49 @@ def test_failed_delete_is_reported_as_left(tmp_path):
     assert sweep.sweep(c, None) == 1
 
 
+def test_record_refuses_a_run_id_whose_names_are_taken(tmp_path, monkeypatch):
+    """A resource already named as run r1 names things must stop the run before any write, even
+    when the scenario that would make that name isn't selected; else the sweep would delete it."""
+    fake = FakeRender({SRV: dict(kind="service", name=PREFIX + "srv", ownerId=OWN)})
+    c = client(tmp_path / "c", fake)
+    c.writes_allowed = False
+    writes = []
+    monkeypatch.setattr(record, "OUT", tmp_path / "out")
+    monkeypatch.setattr(record, "make_client", lambda run_dir, reader=False: c)
+    monkeypatch.setattr(record, "verify_owner", lambda c: {"name": "conformance"})
+    monkeypatch.setattr(record.importlib, "import_module", lambda m: writes.append(m))
+    monkeypatch.setattr(sys, "argv", ["record.py", "--run-id", RUN, "--only", "webhooks", "--no-crawl"])
+    with pytest.raises(SystemExit):
+        record.main()
+    assert writes == [] and fake.deletes == [] and SRV in fake.state
+
+
+def test_names_in_use_finds_this_runs_names_only(tmp_path):
+    fake = FakeRender({SRV: dict(kind="service", name=PREFIX + "srv", ownerId=OWN),
+                       "srv-2222222222222222": dict(kind="service", name="conformance-r2-srv", ownerId=OWN)})
+    assert sweep.names_in_use(client(tmp_path, fake), PREFIX) == [("service", SRV, PREFIX + "srv")]
+
+
+@pytest.mark.parametrize("entry", [{}, None, {"name": PREFIX + "whk"}, {"id": ""}, {"id": 7}])
+def test_malformed_owner_list_entry_fails_the_sweep(tmp_path, entry):
+    """A ledgered webhook carries no owner, so the owner-filtered list is its proof; an entry that
+    can't be judged there must fail the sweep, not read as "foreign" and leave it behind."""
+    fake = FakeRender({WHK: dict(kind="webhook", name="x")})  # no ownerId, like a real webhook
+    fake.override[("GET", "/webhooks")] = (200, [entry])
+    c = client(tmp_path, fake, [(WHK, "webhook", f"/webhooks/{WHK}")])
+    assert sweep.sweep(c, None) == 1
+    assert sweep.sweep(client(tmp_path / "named", fake), PREFIX) == 1  # the name inventory too
+
+
+def test_full_page_without_cursor_is_not_a_complete_list(tmp_path):
+    fake = FakeRender({})
+    fake.override[("GET", "/environments")] = (200, [{"environment": {"id": ENV_MINE}},
+                                                     {"environment": {"id": ENV_FOREIGN}}])
+    with pytest.raises(lib.ListError, match="without a continuation cursor"):
+        client(tmp_path, fake).list_all("/environments", limit=2)
+    assert len(client(tmp_path / "short", fake).list_all("/environments", limit=3)) == 2
+
+
 # ---------------------------------------------------------------------------------------- guard
 
 @pytest.mark.parametrize("body,params,allowed", [
@@ -286,6 +331,19 @@ def test_latest_recording_skips_sweep_folders(tmp_path):
     assert [p.name for p in runs.recordings(tmp_path)] == ["20261213-010000", "20261213-020000-ab12"]
 
 
+def test_empty_recording_never_supersedes_a_real_one(tmp_path, monkeypatch):
+    old, new = tmp_path / "20261213-010000-aaaa", tmp_path / "20261213-020000-bbbb"
+    for d, started in ((old, "2026-12-13T01:00:00Z"), (new, "2026-12-13T02:00:00Z")):
+        d.mkdir()
+        (d / runs.RUN_MARKER).write_text(json.dumps({"started": started}))
+    (old / "exchanges.jsonl").write_text(json.dumps({"at": "x"}) + "\n")
+    (new / "exchanges.jsonl").write_text("")  # stopped before its first response
+    assert runs.latest_recording(tmp_path) == old
+    monkeypatch.setattr(sys, "argv", ["check.py", str(new)])
+    with pytest.raises(SystemExit, match="no recorded exchanges"):
+        check.main()
+
+
 # ------------------------------------------------------------------------- drift classification
 
 BODY = {("2XX", "body")}
@@ -294,7 +352,7 @@ SCHEMA_ERR = {"section": "D", "path": "/x", "message": "'headers' is a required 
 
 
 @pytest.mark.parametrize("quirks,status,errors,documented", [
-    (BODY, 201, [SCHEMA_ERR], True),
+    (BODY, 201, [SCHEMA_ERR], False),  # a body row excuses only the errors BODY_ERRORS names
     (BODY, 202, [{"section": "E", "path": "", "message": "status 202 not declared (201)"}], False),
     (BODY, 201, [{"section": "D", "path": "", "message": "non-JSON body (text/plain)"}], False),
     (BODY, 201, [{"section": "D", "path": "", "message": "empty body where the spec declares one"}], False),
@@ -305,3 +363,34 @@ SCHEMA_ERR = {"section": "D", "path": "/x", "message": "'headers' is a required 
 ])
 def test_is_documented(quirks, status, errors, documented):
     assert check.is_documented(quirks, status, errors) is documented
+
+
+ENUM_ERR = {"section": "C", "path": "/plan", "message": "'mega' is not one of ['starter', 'standard']"}
+
+
+@pytest.mark.parametrize("errors,documented", [
+    ([SCHEMA_ERR], True),
+    ([SCHEMA_ERR, ENUM_ERR], False),  # a known body quirk doesn't excuse an unrelated new enum value
+    ([ENUM_ERR], False),
+])
+def test_body_quirk_excuses_only_named_errors(errors, documented):
+    assert check.is_documented(BODY, 201, errors, [r"^/x 'headers' is a required property$"]) is documented
+
+
+# An undeclared success is judged through Judge.judge(), body included.
+SECRET_FILE = "/services/{serviceId}/secret-files/{envVarKey}"
+PATCHED = check.Judge(json.loads((lib.ROOT / "openapi.json").read_text()))
+
+
+@pytest.mark.parametrize("kind,body,content_type,body_errors", [
+    ("json", {"name": "a", "content": "b"}, "application/json", []),
+    ("empty", None, None, ["empty body where the spec declares one"]),
+    ("text", "<html>", "text/html", ["non-JSON body (text/html)"]),
+])
+def test_undeclared_success_status_still_checks_the_body(kind, body, content_type, body_errors):
+    ex = {"template": SECRET_FILE, "method": "put", "status": 200, "bodyKind": kind, "body": body,
+          "contentType": content_type}
+    errors = PATCHED.judge(ex)
+    assert errors[0]["message"].startswith("status 200 not declared")
+    assert [e["message"] for e in errors[1:]] == body_errors
+    assert check.is_documented(STATUS_200, 200, errors) is (not body_errors)

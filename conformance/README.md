@@ -85,14 +85,18 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    `conformance-*` resources, such as another run's or the free database the Postgres scenario
    leaves alone, are listed, not deleted. It exits non-zero if anything it set out to delete is
    still there (ledgered resources are re-read by ID), or if a list or ownership lookup fails or
-   returns something it can't judge (a `null` list, a body that isn't the resource asked for, an
-   environment with no project): only a 404 counts as gone.
+   returns something it can't judge (a `null` list, a list entry with no ID, a full page with no
+   cursor to the next, a body that isn't the resource asked for, an environment with no project):
+   only a 404 counts as gone.
 
 `record.py` reserves `out/<run-id>/` atomically and refuses a run ID that already has a folder,
-or that ends in a suffix's first word (`-prj`), so two runs never share names. The default ID,
+or that ends in a suffix's first word (`-prj`), so two runs never share names. Before any write
+it also refuses if the workspace already has a resource with one of the run's names, since the
+sweep would take it for the run's own leftover. The default ID,
 and the one `run.sh` makes, ends in a random tail, so runs started in the same second differ. Each
 recording gets a `run.json`; `check.py` and `replay_python.py` with no argument take the latest
-recording by its start time, never a `sweep-…` folder.
+recording by its start time that has at least one exchange, never a `sweep-…` folder, and stop
+with an error on a recording with none.
 
 ### Guards
 
@@ -123,7 +127,8 @@ Each operation lands in one class:
 | Class | Meaning | What to do |
 |---|---|---|
 | New drift | Fails even the patched spec | Write a patch, or add a **Client code** row to `docs/api-accommodations.md` |
-| Documented drift | Fails the patched spec, but only as a **Client code** row in the doc describes, each error judged on its own: a schema failure on a success for a body-shape row; "status not declared" only on a status row's status, or on 400 for a parameter row. An empty or non-JSON body is never documented | Refresh that row's **Live** date |
+| Documented drift | Fails the patched spec, but only as a **Client code** row in the doc describes, each error judged on its own: a schema failure on a success for a body-shape row, and only one
+matching that row's patterns in `BODY_ERRORS` in `check.py` (none are listed yet); "status not declared" only on a status row's status, or on 400 for a parameter row. An undeclared success is still held to the declared success's body, and an empty or non-JSON body is never documented | Refresh that row's **Live** date |
 | Patch still needed | Fails upstream, passes patched | Refresh the patch's **Live** date |
 | Possibly fixed | Passes upstream, and a patch touches its schemas | See below |
 | Conforms | Passes both; no patch touches it | Nothing |

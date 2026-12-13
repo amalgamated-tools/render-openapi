@@ -300,9 +300,13 @@ class Client:
             if not isinstance(body, list):
                 raise ListError(f"GET {path} page {page + 1}: expected a list, got {type(body).__name__}")
             items += [unwrap(x) for x in body]
-            cursor = body[-1].get("cursor") if body and isinstance(body[-1], dict) else None
-            if not cursor or len(body) < limit:
+            if len(body) < limit:
                 return items
+            # A full page may have more behind it. Without a cursor to fetch it, the list can't be
+            # finished, and a partial list must not pass for the whole inventory.
+            cursor = body[-1].get("cursor") if isinstance(body[-1], dict) else None
+            if not isinstance(cursor, str) or not cursor:
+                raise ListError(f"GET {path} page {page + 1}: full page without a continuation cursor")
         raise ListError(f"GET {path}: more than {max_pages} pages of {limit}")
 
 

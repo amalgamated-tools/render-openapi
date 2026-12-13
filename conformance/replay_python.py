@@ -29,7 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from runs import latest_recording  # noqa: E402
+from runs import has_exchanges, latest_recording  # noqa: E402
 
 
 def module_index(sdk_python: Path) -> dict[tuple[str, str], str]:
@@ -63,6 +63,8 @@ def main() -> int:
     from render.public_api.client import Client
 
     run = Path(args.run) if args.run else latest_recording()
+    if not has_exchanges(run):
+        sys.exit(f"{run}: no recorded exchanges to replay")
     index = module_index(sdk_python)
     client = Client(base_url="https://api.render.com/v1", raise_on_unexpected_status=True)
 
