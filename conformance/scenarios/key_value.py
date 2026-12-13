@@ -15,7 +15,7 @@ READY = {"available", "unavailable", "suspended"}
 def _gone(c, path: str, timeout: int = 300) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
-        if c.request("get", path, record=False).status_code == 404:
+        if c.request("get", path).status_code == 404:
             return True
         time.sleep(10)
     return False

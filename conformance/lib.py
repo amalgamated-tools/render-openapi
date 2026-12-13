@@ -226,6 +226,14 @@ SANDBOX_PLAN = "1c-2g"
 # build this repo at this commit (its tasks use the starter plan and short timeouts).
 WORKFLOW_REPO = "https://github.com/amalgamated-tools/render-conformance-workflow"
 WORKFLOW_COMMIT = "df6c0aa6fa5df79d234a76fc63ab502e09c6ae16"
+# The repo alone doesn't pin what runs: the build and run commands are shell, so they're pinned
+# too, and auto-deploy stays off so a push to the repo can't build anything.
+WORKFLOW_BUILD = {"repo": WORKFLOW_REPO, "branch": "main", "runtime": "python"}
+WORKFLOW_BUILD_COMMANDS = frozenset({"pip install -r requirements.txt",
+                                     "pip install --no-cache-dir -r requirements.txt"})
+WORKFLOW_RUN_COMMAND = "python main.py"
+WORKFLOW_FIELDS = {"post": frozenset({"name", "ownerId", "region", "buildConfig", "runCommand", "autoDeployTrigger"}),
+                   "patch": frozenset({"name", "buildConfig", "runCommand", "autoDeployTrigger"})}
 MAX_SANDBOX_SECONDS = 900
 MAX_IDLE_SECONDS = 300
 MAX_SNAPSHOT_TTL = 86400
@@ -304,6 +312,9 @@ def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, p
             raise GuardError(f"{method.upper()} {path}: {where} {', '.join(foreign)} "
                              f"{'was' if len(foreign) == 1 else 'were'} not created by this run")
     if method == "post" and len(segs) == 1 and segs[0] in RUN_STARTS:
+        # Owning the workflow is not permission to spend: a run bills while it runs.
+        if not paid:
+            raise GuardError(f"POST {path}: task and flow runs are billed; pass --paid")
         field_ = RUN_STARTS[segs[0]]
         target = body.get(field_) if isinstance(body, dict) else None
         slug = target.split("/", 1)[0] if isinstance(target, str) and "/" in target else None
@@ -338,6 +349,8 @@ def _check_cost(method: str, path: str, segs: list[str], body: dict, paid: bool)
         _check_sandbox(where, body, paid)
     if segs[0] == "workflows" and method in ("post", "patch"):
         _check_workflow(where, method, body, paid)
+    if method == "post" and segs == ["workflowversions"] and not paid:
+        raise GuardError(f"{where}: a workflow version is a billed build; pass --paid")
     if method == "post" and segs == ["workflowversions"] and body.get("commit") != WORKFLOW_COMMIT:
         raise GuardError(f"{where}: a workflow version must build commit {WORKFLOW_COMMIT}, "
                          f"not {body.get('commit')!r}")
@@ -375,18 +388,29 @@ def _bounded(v: Any, low: int, high: int) -> bool:
 
 
 def _check_workflow(where: str, method: str, body: dict, paid: bool) -> None:
-    """A workflow's tasks bill while they run, so --paid, and only WORKFLOW_REPO's code: its build
-    config must name that repo (a create must give one), with no env vars or env groups."""
+    """A workflow's tasks bill while they run, so --paid, and only the pinned code: WORKFLOW_REPO's
+    build config, build and run commands, with auto-deploy off. A create gives all of them; an update
+    may leave any out, but whatever it gives must match. No other field (env vars, rootDir) is allowed."""
     if not paid:
         raise GuardError(f"{where}: workflows run billed tasks; pass --paid")
-    bc = body.get("buildConfig")
-    if bc is None and method == "post":
-        raise GuardError(f"{where}: a create must give buildConfig with repo {WORKFLOW_REPO}")
-    if bc is not None and (not isinstance(bc, dict) or bc.get("repo") != WORKFLOW_REPO):
-        raise GuardError(f"{where}: buildConfig.repo must be {WORKFLOW_REPO}, not {bc!r:.200}")
-    for k in ("envVars", "envGroups", "executionSourceId"):
-        if k in body:
-            raise GuardError(f"{where}: {k} is not allowed on a workflow")
+    extra = set(body) - WORKFLOW_FIELDS[method]
+    if extra:
+        raise GuardError(f"{where}: {', '.join(sorted(extra))} not allowed on a workflow")
+    create = method == "post"
+    for k in ("buildConfig", "runCommand", "autoDeployTrigger"):
+        if create and k not in body:
+            raise GuardError(f"{where}: a create must give {k}")
+    if "runCommand" in body and body["runCommand"] != WORKFLOW_RUN_COMMAND:
+        raise GuardError(f"{where}: runCommand must be {WORKFLOW_RUN_COMMAND!r}, not {body['runCommand']!r:.200}")
+    if "autoDeployTrigger" in body and body["autoDeployTrigger"] != "off":
+        raise GuardError(f"{where}: autoDeployTrigger must be 'off', not {body['autoDeployTrigger']!r}")
+    if "buildConfig" in body:
+        bc = body["buildConfig"]
+        if (not isinstance(bc, dict) or set(bc) != {*WORKFLOW_BUILD, "buildCommand"}
+                or any(bc[k] != v for k, v in WORKFLOW_BUILD.items())
+                or bc["buildCommand"] not in WORKFLOW_BUILD_COMMANDS):
+            raise GuardError(f"{where}: buildConfig must be {WORKFLOW_BUILD} with a buildCommand from "
+                             f"WORKFLOW_BUILD_COMMANDS, not {bc!r:.200}")
 
 
 def _check_sandbox(where: str, body: dict, paid: bool) -> None:

@@ -106,28 +106,29 @@ def _delete_now(c, path: str) -> None:
 
 
 def wait_for(c, path: str, field: str, want: set[str], timeout: int = 600, every: int = 15) -> dict | None:
-    """Poll a GET until body[field] is one of `want`. Only the last poll is recorded."""
+    """Poll a GET until body[field] is one of `want`, and return the last body read (None if the last
+    read failed). Every read is recorded, so the checker sees each state on the way. Doesn't raise
+    on timeout: callers that need the state check what comes back."""
     deadline = time.time() + timeout
-    body = None
-    while time.time() < deadline:
-        resp = c.request("get", path, record=False)
-        body = resp.json() if resp.status_code == 200 else None
-        if body and body.get(field) in want:
-            break
+    while True:
+        resp = c.request("get", path)
+        body = resp.json() if resp.status_code == 200 and resp.content else None
+        if isinstance(body, dict) and body.get(field) in want:
+            return body
+        if time.time() > deadline:
+            return body
         time.sleep(every)
-    c.request("get", path)
-    return body
 
 
 DEPLOY_DONE = {"live", "build_failed", "update_failed", "canceled", "deactivated", "pre_deploy_failed"}
 
 
 def settle_deploys(c, base: str, timeout: int = 600, every: int = 15) -> bool:
-    """Wait until none of the service's recent deploys is still in flight. Polls aren't recorded.
+    """Wait until none of the service's recent deploys is still in flight. Every poll is recorded.
     Returns whether they settled."""
     deadline = time.time() + timeout
     while time.time() < deadline:
-        resp = c.request("get", f"{base}/deploys", params={"limit": 10}, record=False)
+        resp = c.request("get", f"{base}/deploys", params={"limit": 10})
         rows = resp.json() if resp.status_code == 200 else None
         if isinstance(rows, list) and all(
                 (r.get("deploy") or {}).get("status") in DEPLOY_DONE for r in rows if isinstance(r, dict)):

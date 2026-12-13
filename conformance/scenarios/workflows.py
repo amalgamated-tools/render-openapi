@@ -28,7 +28,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from lib import WORKFLOW_COMMIT, WORKFLOW_REPO
+from lib import WORKFLOW_BUILD, WORKFLOW_COMMIT, WORKFLOW_RUN_COMMAND
 
 from . import delete, name, try_step
 
@@ -42,15 +42,18 @@ EVERY = 5
 
 
 def _poll(c, path: str, done, timeout: int, params: dict | None = None) -> Any:
-    """GET path until done(body) is true or time runs out; only the last read is recorded."""
+    """GET path until done(body) is true, and return that body. Every read is recorded, so the
+    checker sees each state the resource passes through. Raises if time runs out."""
     deadline = time.time() + timeout
     while True:
-        resp = c.request("get", path, params=params, record=False)
+        resp = c.request("get", path, params=params)
         body = resp.json() if resp.status_code == 200 and resp.content else None
-        if done(body) or time.time() > deadline:
-            break
+        if done(body):
+            return body
+        if time.time() > deadline:
+            raise TimeoutError(f"GET {path}: still not done after {timeout}s; "
+                               f"last status {resp.status_code}, body {body!r:.200}")
         time.sleep(EVERY)
-    return c.ok("get", path, params=params)
 
 
 def _status(body: Any) -> Any:
@@ -123,10 +126,9 @@ def _read_steps(c, fid: str) -> None:
 def run(c, run_id: str) -> None:
     wname = name(run_id, "wfl")
     body = {
-        "name": wname, "ownerId": c.owner, "region": "oregon", "runCommand": "python main.py",
+        "name": wname, "ownerId": c.owner, "region": "oregon", "runCommand": WORKFLOW_RUN_COMMAND,
         "autoDeployTrigger": "off",
-        "buildConfig": {"repo": WORKFLOW_REPO, "branch": "main", "runtime": "python",
-                        "buildCommand": "pip install -r requirements.txt"},
+        "buildConfig": {**WORKFLOW_BUILD, "buildCommand": "pip install -r requirements.txt"},
     }
     w = c.ok("post", "/workflows", json_body=body)
     wid, slug = (w.get("id"), w.get("slug")) if isinstance(w, dict) else (None, None)
@@ -167,7 +169,8 @@ def run(c, run_id: str) -> None:
 
     # A task run canceled while it runs.
     wt = _start(c, "task", f"{slug}/wait", [600])
-    _poll(c, f"/task-runs/{wt}", lambda b: _status(b) in TASK_DONE | {"running"}, RUN_TIMEOUT)
+    # Only a run seen running proves a running task can be canceled.
+    _wait_status(c, f"/task-runs/{wt}", "running", TASK_DONE)
     c.ok("delete", f"/task-runs/{wt}")
     _wait_status(c, f"/task-runs/{wt}", "canceled", TASK_DONE)
 

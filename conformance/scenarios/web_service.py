@@ -103,13 +103,12 @@ def _build_source(c, run_id, sid):
 
 def _wait_build(c, path: str, timeout: int = 600) -> None:
     """A build's state is `buildRun.status`, free text (see Scripts/build-source-quirks.py), so this
-    waits for any status that reads as finished. Only the last poll is recorded."""
+    waits for any status that reads as finished. Every poll is recorded."""
     deadline = time.time() + timeout
     while time.time() < deadline:
-        resp = c.request("get", path, record=False)
+        resp = c.request("get", path)
         run = resp.json().get("buildRun") if resp.status_code == 200 else None
         status = str(run.get("status", "")).lower() if isinstance(run, dict) else ""
         if resp.status_code != 200 or any(w in status for w in ("succeed", "success", "fail", "cancel", "live")):
             break
         time.sleep(15)
-    c.request("get", path)

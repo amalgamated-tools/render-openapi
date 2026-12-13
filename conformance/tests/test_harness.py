@@ -400,10 +400,13 @@ def test_guard_starts_runs_only_in_this_runs_workflows(tmp_path, path, field, ta
     led.add("wfl-minemineminemine", "workflow", "/workflows/wfl-minemineminemine", "x", slug="mine")
     body = {field: target, "input": []}
     if allowed:
-        lib.check_write("post", path, body, OWN, led)
+        lib.check_write("post", path, body, OWN, led, paid=True)
+        # Owning the workflow isn't enough: a run is billed, so it also needs --paid.
+        with pytest.raises(lib.GuardError, match="--paid"):
+            lib.check_write("post", path, body, OWN, led)
     else:
         with pytest.raises(lib.GuardError):
-            lib.check_write("post", path, body, OWN, led)
+            lib.check_write("post", path, body, OWN, led, paid=True)
 
 
 def test_redis_alias_creates_must_be_free(tmp_path):
@@ -765,7 +768,11 @@ from scenarios import disk_restore  # noqa: E402
 
 
 class KeptRender:
-    """Just enough of Render for disk_restore: the kept service, its disk and its snapshots."""
+    """Just enough of Render for disk_restore: the kept service, its disk and its snapshots.
+
+    As in Render's source, a restore creates no deploy: it records an event and rolls the pod onto
+    the new disk, so the deploy list keeps the same live deploy throughout. Pods show up in the
+    instance list only after a few reads, after a resume as after a restore."""
 
     def __init__(self, svc: dict | None = None, snaps: list | None = None, suspend_works: bool = True):
         self.svc = svc
@@ -773,6 +780,11 @@ class KeptRender:
         self.snaps = snaps or []
         self.suspend_works = suspend_works
         self.deploy_status = "live"
+        self.instances: list[dict] = [] if (svc or {}).get("suspended", "suspended") == "suspended" else [{"id": "pod-before"}]
+        self.pending: tuple[int, list[dict]] | None = None  # (instance reads until they show, instances)
+        self.restore_event = True
+        self.restore_rolls_pod = True
+        self.events: list[dict] = []
         self.override: dict[tuple[str, str], tuple[int, object]] = {}
         self.fail_times: dict[tuple[str, str], int] = {}  # answer 500 this many times, then normally
         self.writes: list[tuple[str, str]] = []
@@ -799,10 +811,28 @@ class KeptRender:
         if (req.method, path) == ("POST", f"/services/{KEPT_SRV}/suspend"):
             if self.suspend_works:
                 self.svc["suspended"] = "suspended"
+                self.instances, self.pending = [], None
             return httpx.Response(202)
         if (req.method, path) == ("POST", f"/services/{KEPT_SRV}/resume"):
             self.svc["suspended"] = "not_suspended"
+            self.pending = (2, [{"id": "pod-resumed"}])
             return httpx.Response(202)
+        if (req.method, path) == ("POST", f"/disks/{KEPT_DSK}/snapshots/restore"):
+            if self.restore_event:
+                self.events.append({"id": "evt-restored", "type": "disk_snapshot_restored", "serviceId": KEPT_SRV})
+            if self.restore_rolls_pod:
+                self.pending = (2, [{"id": "pod-restored"}])
+            return httpx.Response(200, json=self.svc)
+        if (req.method, path) == ("GET", f"/services/{KEPT_SRV}/instances"):
+            if self.pending:
+                n, nxt = self.pending
+                self.pending = (n - 1, nxt) if n > 1 else None
+                if n <= 1:
+                    self.instances = nxt
+            return httpx.Response(200, json=[i | {"createdAt": "2026-12-13T00:00:00Z"} for i in self.instances])
+        if (req.method, path) == ("GET", f"/services/{KEPT_SRV}/events"):
+            assert dict(req.url.params).get("type") == "disk_snapshot_restored"
+            return httpx.Response(200, json=[{"cursor": "c", "event": e} for e in self.events])
         if (req.method, path) == ("GET", f"/services/{KEPT_SRV}"):
             return httpx.Response(200, json=self.svc)
         if path.endswith("/deploys"):
@@ -917,6 +947,57 @@ def test_refused_restore_fails_the_scenario_and_still_suspends(kept_client):
     fake.override[("POST", f"/disks/{KEPT_DSK}/snapshots/restore")] = (400, {"message": "no"})
     with pytest.raises(RuntimeError, match="400"):
         disk_restore.run(kept_client(fake), RUN)
+    assert fake.svc["suspended"] == "suspended"
+
+
+def test_restore_waits_for_a_pod_the_restore_started(kept_client):
+    """The live deploy is the same before and after a restore, so it proves nothing: the scenario
+    must see the restore's event and an instance that wasn't running before it."""
+    fake = KeptRender(kept_service(), snaps=[{"snapshotKey": "new", "createdAt": "2026-12-13T00:00:00Z"}])
+    reads = []
+    orig = fake.handle
+    fake.handle = lambda req: (reads.append((req.method, req.url.path.removeprefix("/v1"))), orig(req))[1]
+    disk_restore.run(kept_client(fake), RUN)
+    restore = reads.index(("POST", f"/disks/{KEPT_DSK}/snapshots/restore"))
+    after = reads[restore:]
+    assert ("GET", f"/services/{KEPT_SRV}/events") in after
+    # The pod the restore started was seen before the service was suspended again.
+    suspend = after.index(("POST", f"/services/{KEPT_SRV}/suspend"))
+    assert after[:suspend].count(("GET", f"/services/{KEPT_SRV}/instances")) >= 2
+    assert fake.pending is None and fake.instances == []
+
+
+def test_restore_without_a_new_pod_fails_and_still_suspends(kept_client):
+    fake = KeptRender(kept_service(suspended="not_suspended"), snaps=[{"snapshotKey": "new", "createdAt": "2026-12-13T00:00:00Z"}])
+    fake.restore_rolls_pod = False
+    with pytest.raises(RuntimeError, match="no new instance"):
+        disk_restore.run(kept_client(fake), RUN)
+    assert fake.svc["suspended"] == "suspended"
+
+
+def test_restore_without_its_event_fails_and_still_suspends(kept_client):
+    fake = KeptRender(kept_service(), snaps=[{"snapshotKey": "new", "createdAt": "2026-12-13T00:00:00Z"}])
+    fake.restore_event = False
+    with pytest.raises(RuntimeError, match="disk_snapshot_restored"):
+        disk_restore.run(kept_client(fake), RUN)
+    assert fake.svc["suspended"] == "suspended"
+
+
+def test_resume_pod_still_starting_is_not_taken_for_the_restores(kept_client):
+    """Right after the resume, the instance list is empty. The restore must wait for the resumed pod
+    first, or that pod showing up later would pass for one the restore started."""
+    fake = KeptRender(kept_service(), snaps=[{"snapshotKey": "new", "createdAt": "2026-12-13T00:00:00Z"}])
+    fake.restore_rolls_pod = False
+    with pytest.raises(RuntimeError, match="no new instance"):
+        disk_restore.run(kept_client(fake), RUN)
+
+
+def test_running_service_with_no_pods_fails_before_restoring(kept_client):
+    fake = KeptRender(kept_service(suspended="not_suspended"), snaps=[{"snapshotKey": "new", "createdAt": "2026-12-13T00:00:00Z"}])
+    fake.instances = []
+    with pytest.raises(RuntimeError, match="before the restore"):
+        disk_restore.run(kept_client(fake), RUN)
+    assert ("POST", f"/disks/{KEPT_DSK}/snapshots/restore") not in fake.writes
     assert fake.svc["suspended"] == "suspended"
 
 
@@ -1078,3 +1159,18 @@ def test_write_params_that_arent_a_dict_never_reach_the_wire(tmp_path, params):
     with pytest.raises(lib.GuardError, match="must be a dict"):
         c.request("delete", f"/environments/{ENV_MINE}/resources", params=params)
     assert sent == []
+
+
+def test_wait_for_records_every_poll_and_returns_the_one_that_ended_it(tmp_path, monkeypatch):
+    """Intermediate states can drift too, so every poll goes to exchanges.jsonl, and the body that
+    satisfied the wait is the one returned: no extra read that could see a later state."""
+    monkeypatch.setattr(scenarios.time, "sleep", lambda s: None)
+    states = iter(["creating", "creating", "available", "suspended"])
+    c = client(tmp_path, FakeRender({}))
+    c._http = httpx.Client(base_url=lib.DEFAULT_BASE_URL, transport=httpx.MockTransport(
+        lambda req: httpx.Response(200, json={"id": "dpg-x", "status": next(states)})))
+    body = scenarios.wait_for(c, "/postgres/dpg-x", "status", {"available"}, timeout=60, every=1)
+    assert body["status"] == "available"
+    c._exchanges.flush()
+    rows = [json.loads(l) for l in (c.run_dir / "exchanges.jsonl").read_text().splitlines()]
+    assert [r["body"]["status"] for r in rows] == ["creating", "creating", "available"]

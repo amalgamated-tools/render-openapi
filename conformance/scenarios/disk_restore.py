@@ -8,7 +8,14 @@ name. The guard lets a run only suspend, resume and restore a snapshot onto them
 - First run: creates the service with its disk, waits for the deploy, suspends it, and stops. That
   costs the disk (about $0.25 a month) and, if Render bills suspended services, the service.
 - Later runs: list the disk's snapshots. With none yet, stop. Otherwise resume the service, restore
-  the newest snapshot, wait for the deploys it starts, check the service is live, and suspend again.
+  the newest snapshot, check the service comes back on it (below), and suspend again.
+
+A restore doesn't create a deploy. In Render's source it's synchronous: the disk is replaced before
+the call returns, a `disk_snapshot_restored` event is recorded, and the pod is rolled onto the new
+disk by re-applying the last live deploy in place. So "the latest deploy is live" can't tell a
+restore that worked from one that didn't. Instead, after the restore the scenario requires that
+event, an instance that wasn't running before the restore, and a live latest deploy with the service
+not suspended.
 
 Whether Render keeps snapshotting a suspended service's disk is one of the things this finds out: if
 the disk is days old and still has no snapshots, it doesn't.
@@ -18,12 +25,52 @@ To remove the kept service for good, delete `conformance-kept` in the dashboard.
 
 from __future__ import annotations
 
+import time
+from datetime import datetime, timedelta, timezone
+
 from lib import KEPT_NAME, ListError
 
 from . import DEPLOY_DONE, settle_deploys, wait_for
 
 IMAGE = "docker.io/library/nginx:alpine"
 MOUNT = "/var/conformance"
+RESTORED = "disk_snapshot_restored"
+# Tests shorten these.
+INSTANCE_TIMEOUT = 600
+EVERY = 10
+# The events query starts this far before the restore, so a clock behind Render's can't hide it.
+CLOCK_SLACK = timedelta(minutes=5)
+
+
+def _instances(c, base: str) -> set[str]:
+    """The IDs of the service's running instances. A failed or malformed list raises."""
+    listed = c.ok("get", f"{base}/instances")
+    if not isinstance(listed, list) or not all(isinstance(i, dict) and isinstance(i.get("id"), str) for i in listed):
+        raise RuntimeError(f"GET {base}/instances: not a list of instances: {listed!r:.200}")
+    return {i["id"] for i in listed}
+
+
+def _wait_instances(c, base: str, ready, what: str) -> set[str]:
+    """Poll the instances until ready(ids) holds, and return the IDs."""
+    deadline = time.time() + INSTANCE_TIMEOUT
+    while True:
+        ids = _instances(c, base)
+        if ready(ids):
+            return ids
+        if time.time() > deadline:
+            raise RuntimeError(f"{base}: no {what} after {INSTANCE_TIMEOUT}s; instances {sorted(ids)}")
+        time.sleep(EVERY)
+
+
+def _restored_event(c, base: str, since: datetime) -> dict:
+    """The restore's event. Render records it before the restore call returns."""
+    start = (since - CLOCK_SLACK).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = c.ok("get", f"{base}/events", params={"type": RESTORED, "startTime": start})
+    events = [r.get("event") for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+    found = [e for e in events if isinstance(e, dict) and e.get("type") == RESTORED]
+    if not found:
+        raise RuntimeError(f"GET {base}/events: no {RESTORED} event since {start} after the restore")
+    return found[0]
 
 
 def _find(c) -> dict | None:
@@ -134,8 +181,14 @@ def run(c, run_id):  # noqa: ARG001 - the kept service has a fixed name, not a p
         if svc.get("suspended") == "suspended":
             c.ok("post", f"{base}/resume")
             settle_deploys(c, base)
+        # The instances running before the restore. Waiting for at least one means a pod still
+        # starting after the resume can't later pass for one the restore started.
+        before = _wait_instances(c, base, bool, "running instance before the restore")
+        started = datetime.now(timezone.utc)
         # The restore is what this scenario exists for, so a refused one fails it.
         c.ok("post", f"{path}/snapshots/restore", json_body={"snapshotKey": newest["snapshotKey"]})
+        _restored_event(c, base, started)
+        _wait_instances(c, base, lambda ids: bool(ids - before), "new instance after the restore")
         if not settle_deploys(c, base):
             raise RuntimeError(f"kept service {sid}: deploys still in flight after the restore")
         deploys = c.ok("get", f"{base}/deploys", params={"limit": 5})
@@ -146,8 +199,8 @@ def run(c, run_id):  # noqa: ARG001 - the kept service has a fixed name, not a p
         state = c.ok("get", base) or {}
         if state.get("suspended") != "not_suspended":
             raise RuntimeError(f"kept service {sid} is {state.get('suspended')!r} after the restore, not running")
-        print(f"    restored snapshot {newest['snapshotKey']} onto {did}; deploy {latest.get('id')} is live")
-        c.request("get", f"{base}/events")
+        print(f"    restored snapshot {newest['snapshotKey']} onto {did}; a new instance is up and "
+              f"deploy {latest.get('id')} is live")
     finally:
         # Every path ends suspended, including a run that finds the service running (say, after an
         # earlier run failed to suspend it) and one where a step raised.

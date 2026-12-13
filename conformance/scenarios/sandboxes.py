@@ -92,18 +92,16 @@ def _group(c) -> str:
 
 def _wait(c, path: str, want: str, fail: set[str], timeout: int, params: dict | None = None,
           every: int = 5) -> dict:
-    """Poll until `status` is `want`; raise if it becomes one of `fail` or time runs out. Only the
-    last poll is recorded."""
+    """Poll until `status` is `want` and return that body; raise if it becomes one of `fail` or time
+    runs out. Every poll is recorded, so the checker sees each state on the way."""
     deadline = time.time() + timeout
     while True:
-        resp = c.request("get", path, params=params, record=False)
+        resp = c.request("get", path, params=params)
         body = resp.json() if resp.status_code == 200 and resp.content else None
         status = body.get("status") if isinstance(body, dict) else None
         if status == want or status in fail or time.time() > deadline:
             break
         time.sleep(every)
-    body = c.ok("get", path, params=params)
-    status = body.get("status") if isinstance(body, dict) else None
     if status != want:
         detail = body.get("failureReason") or body.get("error") if isinstance(body, dict) else None
         raise RuntimeError(f"GET {path}: status {status!r}, not {want!r}" + (f" ({detail})" if detail else ""))

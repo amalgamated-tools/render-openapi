@@ -154,8 +154,10 @@ def documented_ops() -> dict[str, set[tuple[str, str]]]:
     patch doesn't count. Each entry is (status, kind):
 
     - the response-body table: ("2XX", "body"), a schema failure on a success. The rows describe
-      the shape in prose, so a different schema failure on the same operation still passes as
-      known; an undeclared status, an empty body or a non-JSON body doesn't (see is_documented).
+      the shape in prose, which can't be matched against an error, so a row alone excuses nothing:
+      a schema failure passes as known only if it also matches one of the operation's BODY_ERRORS
+      patterns. Any other schema failure on the operation, an undeclared status, an empty body or a
+      non-JSON body is new drift (see is_documented).
     - the status-code table: (code in its API column, "status"), only "status not declared".
     - the parameter table: ("400", "status"), likewise; a malformed 400 body is still new drift."""
     doc = (ROOT / "docs" / "api-accommodations.md").read_text()

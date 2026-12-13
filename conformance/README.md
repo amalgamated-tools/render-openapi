@@ -84,8 +84,11 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    `--paid` also runs `disk_restore`, which restores a real snapshot. Render snapshots disks once a
    day and can't take one on demand, so this scenario keeps one starter service with a 1 GB disk,
    both named `conformance-kept`, across runs. The first run creates and suspends it. Later runs
-   resume it, restore its newest snapshot, check it comes back live and suspend it again; until a
-   snapshot exists they only list snapshots. Teardown and the sweep never delete it, and the guard
+   resume it, restore its newest snapshot and suspend it again; until a snapshot exists they only
+   list snapshots. A restore creates no deploy (Render re-applies the live one in place), so a live
+   deploy proves nothing about it. The run instead requires the restore's `disk_snapshot_restored`
+   event and an instance that wasn't running before the restore, as well as a live deploy and a
+   running service. Teardown and the sweep never delete it, and the guard
    allows only suspend, resume and snapshot restore on it. Every run ends by confirming it's
    suspended, and fails if it can't. A run stops without writing if the service or disk list fails,
    or if the service or disk named `conformance-kept` isn't the nginx service and `/var/conformance`
@@ -104,9 +107,11 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    builds a version at one pinned commit, runs a task to its result, cancels a running task, sends
    a signal to a sleeping flow and waits for it to succeed, reads that flow's steps and the failed
    first try of one, and cancels a second flow while it sleeps. The workflow is deleted at
-   teardown. The guard allows a workflow only from that repo with no env vars, a version only at
-   that commit (`lib.WORKFLOW_COMMIT`), and runs only of this run's workflow. To change the
-   workflow's code, push to that repo and update the commit.
+   teardown. The guard allows a workflow only from that repo with the build and run commands,
+   branch and runtime pinned in `lib.py`, auto-deploy off and no other fields. It allows a version
+   only at that commit (`lib.WORKFLOW_COMMIT`), and runs only of this run's workflow. Versions and
+   runs need `--paid` too; cancels and the delete don't. To change the workflow's code, push to that
+   repo and update the commit.
 2. **Read crawl**: every `GET` in `openapi.json`. It starts with operations that have no path
    parameters, and fills the others from IDs found in earlier responses. It stays within the
    conformance workspace (and any `--read-owner`). `out/<run>/crawl.json` says why any operation
