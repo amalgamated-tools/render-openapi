@@ -79,6 +79,10 @@ echo "==> Correcting the disk snapshot list's success status"
 # generated client would treat as undocumented. See the script.
 python3 "$DIR/disk-quirks.py" "$SPEC"
 
+echo "==> Letting an image deploy's commit be null"
+# Image-backed services' deploys send "commit": null, which the spec doesn't allow. See the script.
+python3 "$DIR/deploy-quirks.py" "$SPEC"
+
 echo "==> Correcting the metrics endpoints the spec misdescribes"
 # bandwidth-sources returns the ordinary time-series array, not the envelope the spec describes;
 # the filter endpoints reject parameters the spec declares (and require one it deprecates). See

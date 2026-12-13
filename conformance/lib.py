@@ -165,7 +165,15 @@ class ListError(Exception):
     """A list couldn't be read to its end."""
 
 
-FREE_ONLY = {"/postgres": "plan", "/key-value": "plan", "/redis": "plan"}
+# Datastores stay free even with --paid: their paid plans cost more, and the scenarios that need
+# them aren't written.
+FREE_ONLY = ("postgres", "key-value", "redis")
+
+# With --paid (Client.paid), services may also use this plan, the cheapest paid one. Every run,
+# paid or not, is held to these limits so a typo can't scale up a bill.
+PAID_PLAN = "starter"
+MAX_INSTANCES = 2
+MAX_DISK_GB = 1
 
 # Workspace-wide settings, addressed by the owner ID itself rather than by a resource this run made.
 # Only these paths may carry the conformance owner's ID; the scenario that writes them puts back
@@ -195,8 +203,10 @@ def _ids_in(src: Any) -> list[tuple[str, str]]:
     return out
 
 
-def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, params: dict | None = None) -> None:
-    """Refuse any write that could touch something other than this run's own free resources."""
+def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, params: dict | None = None,
+                paid: bool = False) -> None:
+    """Refuse any write that could touch something other than this run's own resources, or that
+    could cost more than a free plan (or, with `paid`, the `starter` plan within the limits above)."""
     segs = [s for s in path.split("/") if s]
     owner_path = path.startswith(OWNER_PATHS) and segs[-1] == owner
     foreign = [s for s in segs if ID_RE.match(s) and s not in ledger.ids and not (owner_path and s == owner)]
@@ -219,17 +229,34 @@ def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, p
         if "ownerId" in body and body["ownerId"] != owner:
             raise GuardError(f"{method.upper()} {path}: ownerId {body['ownerId']} is not the conformance owner")
         if (method == "post" and len(segs) == 1 and "ownerId" not in body
-                and segs[0] not in ("environments", "workflowversions", *RUN_STARTS)):
+                and segs[0] not in ("environments", "workflowversions", "disks", *RUN_STARTS)):
             raise GuardError(f"POST {path}: create body has no ownerId")
-        plan = body.get("plan")
-        if plan is None and isinstance(body.get("serviceDetails"), dict):
-            plan = body["serviceDetails"].get("plan")
-        if plan is not None and plan != "free":
-            raise GuardError(f"{method.upper()} {path}: plan {plan!r} is not free")
-        if method == "post" and segs == ["services"] and body.get("type") != "static_site" and plan != "free":
-            raise GuardError("POST /services: only static sites or plan 'free' are allowed")
-        if method == "post" and f"/{segs[0]}" in FREE_ONLY and len(segs) == 1 and plan != "free":
-            raise GuardError(f"POST {path}: plan must be 'free'")
+        _check_cost(method, path, segs, body, paid)
+
+
+def _check_cost(method: str, path: str, segs: list[str], body: dict, paid: bool) -> None:
+    where = f"{method.upper()} {path}"
+    details = body.get("serviceDetails") if isinstance(body.get("serviceDetails"), dict) else {}
+    plan = body.get("plan", details.get("plan"))
+    allowed = {"free", PAID_PLAN} if paid and segs[0] not in FREE_ONLY else {"free"}
+    if plan is not None and plan not in allowed:
+        raise GuardError(f"{where}: plan {plan!r} is not allowed ({' or '.join(sorted(allowed))})")
+    # A create without a plan gets Render's default, which is paid for everything but static sites.
+    if method == "post" and len(segs) == 1 and plan is None and (
+            segs[0] in FREE_ONLY or (segs[0] == "services" and body.get("type") != "static_site")):
+        raise GuardError(f"POST {path}: a create must name its plan")
+    if "planId" in body:
+        raise GuardError(f"{where}: planId is not allowed; a job runs on its service's plan")
+    for src in (body, details):
+        n = src.get("numInstances")
+        if n is not None and (not isinstance(n, int) or n > MAX_INSTANCES):
+            raise GuardError(f"{where}: numInstances {n!r} is over {MAX_INSTANCES}")
+    for auto in (body if segs[-1] == "autoscaling" else None, details.get("autoscaling")):
+        if isinstance(auto, dict) and (not isinstance(auto.get("max"), int) or auto["max"] > MAX_INSTANCES):
+            raise GuardError(f"{where}: autoscaling max {auto.get('max')!r} is over {MAX_INSTANCES}")
+    disk = body if segs[0] == "disks" else details.get("disk")
+    if isinstance(disk, dict) and "sizeGB" in disk and (not isinstance(disk["sizeGB"], int) or disk["sizeGB"] > MAX_DISK_GB):
+        raise GuardError(f"{where}: disk sizeGB {disk['sizeGB']!r} is over {MAX_DISK_GB}")
 
 
 # -------------------------------------------------------------------------------------------- client
@@ -248,6 +275,7 @@ class Client:
     base_url: str = DEFAULT_BASE_URL
     scenario: str | None = None
     writes_allowed: bool = False
+    paid: bool = False  # --paid: services may use PAID_PLAN
     _http: httpx.Client = field(init=False)
 
     def __post_init__(self):
@@ -267,7 +295,8 @@ class Client:
         if method != "get":
             if not self.writes_allowed:
                 raise GuardError(f"{method.upper()} {path}: writes are off (owner check failed or --reads-only)")
-            check_write(method, path, json_body if form is None else form, self.owner, self.ledger, params)
+            check_write(method, path, json_body if form is None else form, self.owner, self.ledger, params,
+                        paid=self.paid)
         for attempt in range(6):
             if form is not None or files is not None:
                 resp = self._http.request(method.upper(), path, params=params, data=form, files=files)

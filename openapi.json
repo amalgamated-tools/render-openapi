@@ -29801,7 +29801,8 @@
                 "type": "string",
                 "format": "date-time"
               }
-            }
+            },
+            "nullable": true
           },
           "image": {
             "description": "Image information used when creating the deploy. Not present for Git-backed deploys",

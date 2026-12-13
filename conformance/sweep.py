@@ -45,6 +45,7 @@ from scenarios import SUFFIXES  # noqa: E402
 
 # (list path, ledger kind). Children before parents: a project's environments go before it.
 KINDS = [
+    ("/disks", "disk"),  # a service's disk goes with it, but a leftover one is still reported
     ("/services", "service"),
     ("/build-sources", "build-source"),
     ("/workflows", "workflow"),

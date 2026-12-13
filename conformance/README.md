@@ -72,6 +72,12 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    `/redis` aliases) and free Postgres (database users, restart, suspend/resume). Each one creates
    `conformance-<run-id>-…` resources, reads them back and updates them. Its deletes are queued,
    not run, so the crawl sees the resources.
+
+   With `--paid` (`mise run conformance -- --paid`), two more run on the `starter` plan, billed by
+   the minute while they exist: an nginx image web service (an image preview, a canceled deploy,
+   suspend/resume, scaling to 2 and back, autoscaling, a canceled job, and a 1 GB disk with its
+   snapshots) and a busybox cron job (a triggered run, then canceled). A run keeps them well under
+   an hour.
 2. **Read crawl**: every `GET` in `openapi.json`. It starts with operations that have no path
    parameters, and fills the others from IDs found in earlier responses. It stays within the
    conformance workspace (and any `--read-owner`). `out/<run>/crawl.json` says why any operation
@@ -106,9 +112,13 @@ with an error on a recording with none.
 
 Every write goes through `lib.check_write`, which refuses:
 
-- an `ownerId` other than the conformance workspace, or a create with no `ownerId`
+- an `ownerId` other than the conformance workspace, or a create with no `ownerId` (except those
+  tied to a resource of this run instead: environments, workflow versions, runs and disks)
 - a path, `projectId`, `environmentId` or `resourceIds` (body or query) naming an ID this run didn't create (the ledger, `out/<run>/ledger.jsonl`)
-- any plan other than `free`, and any new service that isn't a static site or on the free plan
+- any plan other than `free` (with `--paid`, also `starter`, for services only; Postgres and Key
+  Value stay free), and a create other than a static site that doesn't name its plan
+- more than 2 instances (`numInstances`, autoscaling `max`), a disk over 1 GB, or a job `planId`,
+  on any run
 
 Before the first write, `record.py` checks that the workspace is visible to the key and has
 `conformance` in its name. The crawl runs with writes switched off.
@@ -163,9 +173,9 @@ schema, so a schema failure here means its types are wrong, not that it crashes.
 - Swift replay through render-swift.
 - A scheduled GitHub Action. It would need the scoped key and the owner ID as secrets. Add it once
   a few manual runs show cleanup is reliable.
-- Write operations with no scenario: anything paid (disks, scaling, autoscaling, jobs, cron runs),
-  or that needs a resource the harness won't create (workflows, sandboxes, Blueprint syncs). They
-  appear under "Not exercised".
+- Write operations with no scenario: those that need a resource the harness won't create
+  (workflows, sandboxes, Blueprint syncs), paid Postgres (failover, point-in-time recovery), and
+  paid operations when `--paid` isn't given. They appear under "Not exercised".
 - Build sources, unless the key has the `buildsources.read_write` scope. Without it the scenario's
   `POST /build-sources` is refused with a `403` and the rest of that part is skipped. The dashboard
   only offers the scope to workspaces with the `artifact_reuse` feature flag.

@@ -5,7 +5,7 @@
 # ///
 """Record real exchanges with Render's API for check.py and replay_python.py to judge.
 
-    uv run conformance/record.py [--reads-only | --reader] [--read-owner tea-...] [--samples 3] [--only static_site]
+    uv run conformance/record.py [--reads-only | --reader] [--paid] [--read-owner tea-...] [--samples 3] [--only static_site]
 
 Usually run through conformance/run.sh (`mise run conformance`), which records and checks both
 workspaces from .env.
@@ -35,7 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib import OUT, Client, GuardError, ListError, die, make_client, now_iso, reserve_run_dir, unwrap, verify_owner  # noqa: E402
-from scenarios import ORDER, SUFFIXES, name, run_teardown  # noqa: E402
+from scenarios import ORDER, PAID_ORDER, SUFFIXES, name, run_teardown  # noqa: E402
 import sweep  # noqa: E402
 
 # list operationId -> (binding name, how to get it from an unwrapped list item).
@@ -280,6 +280,9 @@ def main() -> int:
     ap.add_argument("--samples", type=int, default=3, help="IDs to try per operation (default 3)")
     ap.add_argument("--only", action="append", help="run only these scenarios")
     ap.add_argument("--no-crawl", action="store_true")
+    ap.add_argument("--paid", action="store_true",
+                    help=f"also run the paid scenarios ({', '.join(PAID_ORDER)}), which use the starter plan; "
+                         "they bill for their minutes")
     ap.add_argument("--reader", action="store_true",
                     help="crawl the read-only workspace (RENDER_READ_API_KEY, RENDER_READ_OWNER); implies --reads-only")
     ap.add_argument("--run-id", help="name of the output folder (default: the UTC time and a random tail)")
@@ -296,6 +299,13 @@ def main() -> int:
     # treat that run's leftovers as this one's; reserving the folder atomically rules that out.
     reserve_run_dir(run_dir, {"runId": run_id, "started": now_iso(), "readsOnly": args.reads_only})
     c = make_client(run_dir, reader=args.reader)
+    unknown = sorted(set(args.only or ()) - set(ORDER) - set(PAID_ORDER))
+    if unknown:
+        die(f"no such scenario: {', '.join(unknown)}")
+    paid_only = sorted(set(args.only or ()) & set(PAID_ORDER))
+    if paid_only and not args.paid:
+        die(f"{', '.join(paid_only)} need --paid")
+    c.paid = args.paid and not args.reads_only
     print(f"run {run_id} -> {run_dir}")
 
     if args.reads_only:
@@ -323,7 +333,7 @@ def main() -> int:
         c.teardown = {}  # scenarios queue their deletes here; they run after the crawl
     try:
         if not args.reads_only:
-            for mod_name in args.only or ORDER:
+            for mod_name in args.only or ORDER + (PAID_ORDER if args.paid else []):
                 print(f"== scenario {mod_name}")
                 c.scenario = mod_name
                 try:

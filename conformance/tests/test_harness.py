@@ -413,6 +413,64 @@ def test_redis_alias_creates_must_be_free(tmp_path):
         lib.check_write("post", "/redis", {"ownerId": OWN, "plan": "starter", "name": "x"}, OWN, led)
 
 
+SRV_ID = "srv-minemineminemine"
+WEB = {"type": "web_service", "name": "x", "ownerId": OWN}
+
+
+@pytest.mark.parametrize("method,path,body,paid,allowed", [
+    # Without --paid, only free plans; a non-static create must name its plan.
+    ("post", "/services", WEB | {"serviceDetails": {"plan": "free"}}, False, True),
+    ("post", "/services", WEB | {"serviceDetails": {"plan": "starter"}}, False, False),
+    ("post", "/services", WEB | {"serviceDetails": {}}, False, False),
+    ("post", "/services", WEB | {"serviceDetails": {}}, True, False),
+    ("post", "/services", {"type": "static_site", "name": "x", "ownerId": OWN}, False, True),
+    # --paid allows starter, and nothing bigger.
+    ("post", "/services", WEB | {"serviceDetails": {"plan": "starter"}}, True, True),
+    ("post", "/services", WEB | {"serviceDetails": {"plan": "standard"}}, True, False),
+    ("patch", f"/services/{SRV_ID}", {"serviceDetails": {"plan": "pro"}}, True, False),
+    ("post", f"/services/{SRV_ID}/preview", {"imagePath": "nginx:stable", "plan": "standard"}, True, False),
+    # Datastores stay free even with --paid.
+    ("post", "/key-value", {"ownerId": OWN, "name": "x", "plan": "starter"}, True, False),
+    ("patch", "/postgres/dpg-minemineminemine-a", {"plan": "basic_256mb"}, True, False),
+    ("post", "/postgres", {"ownerId": OWN, "name": "x"}, True, False),
+    # Limits hold on every run.
+    ("post", f"/services/{SRV_ID}/scale", {"numInstances": 2}, True, True),
+    ("post", f"/services/{SRV_ID}/scale", {"numInstances": 3}, True, False),
+    ("post", f"/services/{SRV_ID}/scale", {"numInstances": "2"}, True, False),
+    ("post", "/services", WEB | {"serviceDetails": {"plan": "starter", "numInstances": 5}}, True, False),
+    ("put", f"/services/{SRV_ID}/autoscaling", {"enabled": True, "min": 1, "max": 2}, True, True),
+    ("put", f"/services/{SRV_ID}/autoscaling", {"enabled": True, "min": 1, "max": 10}, True, False),
+    ("put", f"/services/{SRV_ID}/autoscaling", {"enabled": True, "min": 1}, True, False),
+    ("post", "/services", WEB | {"serviceDetails": {"plan": "starter", "autoscaling": {"max": 4}}}, True, False),
+    ("post", "/disks", {"name": "x", "sizeGB": 1, "mountPath": "/d", "serviceId": SRV_ID}, True, True),
+    ("post", "/disks", {"name": "x", "sizeGB": 1, "mountPath": "/d", "serviceId": "srv-someoneelsesxxxx"}, True, False),
+    ("post", "/disks", {"name": "x", "sizeGB": 50, "mountPath": "/d", "serviceId": SRV_ID}, True, False),
+    ("patch", "/disks/dsk-minemineminemine", {"sizeGB": 2}, True, False),
+    ("post", "/services", WEB | {"serviceDetails": {"plan": "starter", "disk": {"name": "d", "mountPath": "/d",
+                                                                                 "sizeGB": 10}}}, True, False),
+    ("post", f"/services/{SRV_ID}/jobs", {"startCommand": "true"}, True, True),
+    ("post", f"/services/{SRV_ID}/jobs", {"startCommand": "true", "planId": "plan-srv-010"}, True, False),
+])
+def test_cost_limits(tmp_path, method, path, body, paid, allowed):
+    led = lib.Ledger(tmp_path / "l.jsonl")
+    led.add(SRV_ID, "service", f"/services/{SRV_ID}", "x")
+    led.add("dsk-minemineminemine", "disk", "/disks/dsk-minemineminemine", "x")
+    led.add("dpg-minemineminemine-a", "postgres", "/postgres/dpg-minemineminemine-a", "x")
+    if allowed:
+        lib.check_write(method, path, body, OWN, led, paid=paid)
+    else:
+        with pytest.raises(lib.GuardError):
+            lib.check_write(method, path, body, OWN, led, paid=paid)
+
+
+def test_paid_scenarios_need_the_flag(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["record.py", "--only", "paid_service", "--run-id", "t1"])
+    monkeypatch.setattr(record, "OUT", tmp_path)
+    monkeypatch.setattr(record, "make_client", lambda *a, **k: client(tmp_path, FakeRender({})))
+    with pytest.raises(SystemExit):
+        record.main()
+
+
 def test_multipart_writes_are_guarded_and_recorded(tmp_path):
     fake = FakeRender({})
     sent = []

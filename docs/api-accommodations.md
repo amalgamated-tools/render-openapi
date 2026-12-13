@@ -68,6 +68,7 @@ The spec marks these required and non-nullable. A strict decoder fails the whole
 | `GET /logs/values` (the whole body) | `null` instead of `[]` when the window has no values | 2026-12-13 | `stream-quirks.py` |
 | `GET /metrics/filters/path` (the whole body) | `null` instead of `[]` for a service with no logs yet | 2026-12-13 | `metrics-quirks.py` |
 | `POST /blueprints/validate` → `plan.services`, `plan.databases`, `plan.keyValue`, `plan.envGroups`, `plan.workflows` | `null` instead of `[]` for each kind the Blueprint creates none of | 2026-12-13: a Blueprint with one service got `null` for the other four | `blueprint-quirks.py` |
+| Deploy `commit` (every deploy endpoint) | `null` on an image-backed service's deploys, beside an `image` object. The spec has it optional but not nullable. | 2026-12-13: every deploy of an nginx image service | `deploy-quirks.py` (marks it `nullable`) |
 | `GET /workflows`, `GET /workflowversions`, `GET /tasks` (the whole body) | `null` instead of `[]` when the workspace has none | 2026-12-12; 2026-12-13: `null` on an empty workspace (`/task-runs`, `/flows`, `/flow-runs` send `[]`) | `workflow-quirks.py` |
 
 For object properties, these patches drop the field from `required` without marking it `nullable`.
@@ -156,6 +157,8 @@ error handling the spec documents for that operation.
 | `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | 2026-12-13: still `200` | **Client code**: accept any 2xx |
 | `POST /services/{id}/cache/purge` | `202` | `200`, empty body | 2026-12-13 | **Client code**: accept any 2xx |
 | `POST /postgres/{id}/credentials` | `202` | `201`, body `{}` | 2026-12-13 | **Client code**: accept any 2xx, and list the credentials to read the new user |
+| `POST /services/{id}/preview` | `200` | `201`, with the new preview's `deployId` and `service` | 2026-12-13 | **Client code**: accept any 2xx |
+| `DELETE /postgres/{id}/credentials/{username}` | `200` | `204`, empty body | 2026-12-13 | **Client code**: accept any 2xx |
 | `GET /services/{id}/routes`, `GET /services/{id}/headers` on a service that isn't a static site | `406` | `400` "invalid service type. Only static sites have routes" | 2026-08 | **Client code**: routes and headers exist only on static sites |
 | `DELETE /environments/{id}` on a project's last environment | a refusal should be a `4xx` | `500 internal server error`. Deleting the project afterwards works and removes the environment. | 2026-12-13 | **Client code**: delete the project instead of its last environment |
 | Most operations, with a key that lacks access | `403` not documented on most operations (e.g. `GET /build-sources`, the Postgres `connection-info`, `credentials`, `export` and `query/*` endpoints) | `403` | 2026-12-13 | **Client code**: treat `403` as a permissions error on any operation |

@@ -8,8 +8,9 @@
 #   conformance/run.sh            both (the read crawl is skipped if its variables aren't set)
 #   conformance/run.sh writes     just the conformance workspace
 #   conformance/run.sh reads      just the read-only workspace
+#   conformance/run.sh --paid     also the paid scenarios (starter plan, billed by the minute)
 #
-# Also available as `mise run conformance [writes|reads]`. Each run is replayed through the Python
+# Also available as `mise run conformance [writes|reads] [--paid]`. Each run is replayed through the Python
 # SDK at ../../render/sdk (if present) and checked; reports land in conformance/out/<run-id>/.
 set -uo pipefail
 
@@ -23,8 +24,13 @@ if [[ -f .env ]]; then
   set +a
 fi
 
-which="${1:-all}"
-case "$which" in all|writes|reads) ;; *) echo "usage: $0 [all|writes|reads]" >&2; exit 2 ;; esac
+which=all
+if [[ $# -gt 0 && "$1" != -* ]]; then which="$1"; shift; fi
+case "$which" in all|writes|reads) ;; *) echo "usage: $0 [all|writes|reads] [--paid]" >&2; exit 2 ;; esac
+paid=()
+for arg in "$@"; do
+  case "$arg" in --paid) paid=(--paid) ;; *) echo "usage: $0 [all|writes|reads] [--paid]" >&2; exit 2 ;; esac
+done
 
 SDK="$ROOT/../../render/sdk"
 # The random tail keeps two runs started in the same second from sharing an ID (record.py also
@@ -34,7 +40,7 @@ runs=()
 status=0
 
 if [[ "$which" != reads ]]; then
-  uv run conformance/record.py --run-id "$stamp" || status=1
+  uv run conformance/record.py --run-id "$stamp" ${paid[@]+"${paid[@]}"} || status=1
   runs+=("$stamp")
 fi
 

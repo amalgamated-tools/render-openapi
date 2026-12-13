@@ -5,16 +5,17 @@ official Python SDK coped with the same responses. The harness and how to rerun 
 [`conformance/README.md`](../conformance/README.md). The running list of every known difference
 between the API and its spec, with the fix for each, is in
 [`api-accommodations.md`](api-accommodations.md). This page is a dated snapshot. It describes the
-latest runs (`20261213-061956-70bd` for writes, `20261213-043301-51f2-reads` for reads), and says
+latest runs (`20261213-193442-417a` for writes, `20261213-193442-417a-reads` for reads), and says
 where an earlier run the same day differed.
 
 ## The runs
 
 - **A throwaway workspace.** Write scenarios created env groups, webhooks, a project with
   environments, a registry credential, a static site with a custom domain, a Node web service, a
-  Key Value instance and a Postgres database, all on free plans, and changed the workspace's
+  Key Value instance and a Postgres database on free plans, plus (with `--paid`) a starter-plan
+  web service from the nginx image and a starter-plan cron job. It also changed the workspace's
   notification settings and put them back. A read crawl ran while they existed, then everything was
-  deleted. The cleanup sweep found nothing left over. 175 operations were called.
+  deleted. The cleanup sweep found nothing left over. 203 operations were called.
 - **A long-lived personal workspace, read-only.** A crawl with a read-only key, to reach
   older data the throwaway workspace can't have. 98 operations were called.
 
@@ -24,21 +25,21 @@ patched spec (`openapi.json`), and replayed through the official Python SDK's ge
 
 | | Throwaway workspace | Read-only workspace |
 |---|---|---|
-| Matches Render's spec | 121 | 49 |
-| Needs a patch, and the patch fixes it | 10 | 5 |
-| Drift that clients handle in code (documented) | 4 | 0 |
-| Patched, but only failures were seen ("success not seen") | 4 | 0 |
-| Patched, but this data didn't show the quirk ("possibly fixed") | 35 | 34 |
-| Refused by the key (403) | 1 | 10 |
+| Matches Render's spec | 131 | 49 |
+| Needs a patch, and the patch fixes it | 13 | 5 |
+| Drift that clients handle in code (documented) | 8 | 0 |
+| Patched, but only failures were seen ("success not seen") | 4 | 2 |
+| Patched, but this data didn't show the quirk ("possibly fixed") | 47 | 32 |
+| Refused by the key (403) | 0 | 10 |
 | **New drift after patching** | **0** | **0** |
 
-Earlier write runs that day called 133 and then 145 operations. The latest added the `workspace`
-and `web_service` scenarios and extended the static site, Key Value and Postgres ones. Its one
-refusal is `POST /build-sources`: the conformance key didn't have the `buildsources.read_write`
-scope yet. The dashboard only offers that scope to workspaces with the `artifact_reuse` feature
-flag. A later run of just the `web_service` scenario (`20261213-191007-6462`), with the scope added,
-covered build sources: create, update, env vars, secret files, linking an env group and a service,
-and a build.
+Earlier write runs that day called 133, 145 and 175 operations. The 175-operation run added the
+`workspace` and `web_service` scenarios and extended the static site, Key Value and Postgres ones;
+its one refusal was `POST /build-sources`, because the conformance key didn't have the
+`buildsources.read_write` scope yet. The dashboard only offers that scope to workspaces with the
+`artifact_reuse` feature flag. A run of just `web_service` (`20261213-191007-6462`), with the scope
+added, covered build sources: create, update, env vars, secret files, linking an env group and a
+service, and a build. The latest run added the two `--paid` scenarios.
 
 ## Every difference seen
 
@@ -121,6 +122,10 @@ These were exercised for the first time in the latest runs and matched the spec:
 - Static site custom domains (create, verify, delete), its notification and log stream overrides.
 - Key Value suspend and resume, and every deprecated `/redis` alias, including `POST /redis`.
 - Postgres database user create, restart, suspend and resume.
+- With `--paid`: an image-backed starter service's preview, a deploy canceled in flight, service
+  suspend and resume, scaling to 2 instances and back, autoscaling set and removed, a one-off job
+  started and canceled. A cron job's run triggered and canceled. Deleting the parent service also
+  deletes its preview (the preview's own delete then gets `404`).
 
 - The static site lifecycle: create, trigger a deploy, cancel it (`200`), list deploys and events,
   suspend and resume (`202`), env vars, secret files, headers, routes, linking an env group, delete.
@@ -131,7 +136,7 @@ These were exercised for the first time in the latest runs and matched the spec:
 
 ## "Possibly fixed" doesn't mean fixed
 
-35 and 34 operations passed Render's unpatched spec even though a patch touches them. That only
+47 and 32 operations passed Render's unpatched spec even though a patch touches them. That only
 means these workspaces didn't contain the odd values the patches are for: legacy plans, unusual
 enum values, `null`s on rarely-set fields. The throwaway workspace is new by design. No patch
 should be removed on this evidence. One is a candidate only once a workspace that has the legacy
@@ -149,15 +154,18 @@ the latest run:
 | `GET /metrics/bandwidth-sources` | `ValueError: dictionary update sequence element #0 has length 3; 2 is required` | Any service with bandwidth data |
 | `GET /webhooks`, `GET /webhooks/{id}` | `TypeError: 'NoneType' object is not iterable` | Any webhook with no event filter |
 | `GET /workflows`, `GET /workflowversions`, `GET /tasks` | `TypeError: 'NoneType' object is not iterable` | A workspace with no workflows |
-| `GET /services/{id}/events` | `ValueError: 'edge_cache_purged' is not a valid ServiceEventType` | Any service whose cache was purged in the window |
+| `GET /services/{id}/deploys`, `GET /services/{id}/deploys/{deployId}`, `POST /services/{id}/deploys`, `POST /services/{id}/deploys/{deployId}/cancel` | `TypeError: 'NoneType' object is not iterable` | Any deploy of an image-backed service (`commit: null`) |
+| `GET /services/{id}/events` | `ValueError: 'edge_cache_purged' is not a valid ServiceEventType` | Any service whose cache was purged in the window (seen in the 175-operation run) |
 | `GET /logs/streams/resource` | `TypeError: 'NoneType' object is not iterable` | No resource log streams configured |
 | `DELETE /env-groups/{id}/services/{serviceId}` | `UnexpectedStatus: Unexpected status code: 200` | Every call, with `raise_on_unexpected_status=True` |
 | `PUT /services/{id}/secret-files/{name}` | `UnexpectedStatus: Unexpected status code: 200` | Every call, with `raise_on_unexpected_status=True` |
 | `POST /services/{id}/cache/purge` | `UnexpectedStatus: Unexpected status code: 200` | Every call, with `raise_on_unexpected_status=True` |
 | `POST /postgres/{id}/credentials` | `UnexpectedStatus: Unexpected status code: 201` | Every call, with `raise_on_unexpected_status=True` |
+| `DELETE /postgres/{id}/credentials/{username}` | `UnexpectedStatus: Unexpected status code: 204` | Every call, with `raise_on_unexpected_status=True` |
+| `POST /services/{id}/preview` | `UnexpectedStatus: Unexpected status code: 201` | Every call, with `raise_on_unexpected_status=True` |
 | The nine operations refused by the read-only key | `UnexpectedStatus: Unexpected status code: 403` | A key without access, with `raise_on_unexpected_status=True` |
 
-The first six are the serious ones: a common call raises on ordinary data, and the caller can't
+The first seven are the serious ones: a common call raises on ordinary data, and the caller can't
 work around it short of bypassing the decoder. Listing env groups and listing webhooks fail for most
 real workspaces. `GET /metrics/bandwidth-sources` decodes when the list is empty (`[]`, as in the
 read-only workspace) and fails once there is traffic.
@@ -170,7 +178,7 @@ These don't raise, but return the wrong thing:
   accept.
 
 The status-code failures only raise when the client is created with
-`raise_on_unexpected_status=True`. Otherwise the call returns no parsed body. For the four writes,
+`raise_on_unexpected_status=True`. Otherwise the call returns no parsed body. For the six writes,
 the write itself has succeeded.
 
 The fix for all of these is upstream: the patches in `Scripts/` describe what Render actually sends,
@@ -179,10 +187,12 @@ except the headers and route bodies, which need client code.
 
 ## Not covered
 
-- Anything that costs money (paid plans, disks, autoscaling, scaling, jobs, cron runs), anything
-  streaming, and anything that needs a resource the scenarios don't create: workflows and sandboxes
-  were only read, in the long-lived workspace. Free plans refused `scale`, the web service's
-  `cache/purge` and the Postgres `export`.
+- Disks and snapshots. `POST /disks` got `400 cannot add disk while there are pending deploys`,
+  because resume and scaling had just started deploys; the scenario now waits for them first, but
+  that hasn't run live yet.
+- Paid Postgres and Key Value, anything streaming, and anything that needs a resource the scenarios
+  don't create: workflows and sandboxes were only read, in the long-lived workspace. Free plans
+  refused `scale`, the web service's `cache/purge` and the Postgres `export`.
 - Workspace log and metrics streams. Render tests the endpoint before saving one, so the scenario's
   placeholder endpoints are refused with a `400`. Covering them needs a real log sink.
 - Legacy data: the throwaway workspace has none, so "possibly fixed" can't become "fixed" from
