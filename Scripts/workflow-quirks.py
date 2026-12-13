@@ -30,13 +30,12 @@ def main():
             "application/json"]["schema"]
     except KeyError:
         print("  warn: GET /task-runs/{taskRunId} not found, spec may have changed", file=sys.stderr)
-        return
-
-    required = schema.get("required", [])
-    if "results" in required:
-        required.remove("results")
-    elif "results" not in schema.get("properties", {}):
-        print("  warn: GET /task-runs/{taskRunId} has no `results`, spec may have changed", file=sys.stderr)
+    else:
+        required = schema.get("required", [])
+        if "results" in required:
+            required.remove("results")
+        elif "results" not in schema.get("properties", {}):
+            print("  warn: GET /task-runs/{taskRunId} has no `results`, spec may have changed", file=sys.stderr)
 
     try:
         listed = spec["paths"]["/workflows"]["get"]["responses"]["200"]["content"]["application/json"][
