@@ -41,11 +41,11 @@ For Rust, download `openapi-rust.json` instead. Only releases after `2026.12.13`
 
 ```sh
 curl -sSfL -o openapi-rust.json \
-  https://github.com/amalgamated-tools/render-openapi/releases/download/<tag>/openapi-rust.json
+  "https://github.com/amalgamated-tools/render-openapi/releases/download/${TAG:?Set TAG to a release after 2026.12.13}/openapi-rust.json"
 ```
 
-It differs from `openapi.json` in four ways, because progenitor allows one success type and one error type per operation and
-doesn't support some request and response kinds:
+It differs from `openapi.json` in four ways, because progenitor allows one success type and one
+error type per operation and doesn't support some request and response kinds:
 
 - The blueprint upload (`multipart/form-data`), the task-run event stream (server-sent events) and
   the log subscription (WebSocket) are left out. Write these by hand.
