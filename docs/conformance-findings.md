@@ -126,6 +126,11 @@ These were exercised for the first time in the latest runs and matched the spec:
   suspend and resume, scaling to 2 instances and back, autoscaling set and removed, a one-off job
   started and canceled. A cron job's run triggered and canceled. Deleting the parent service also
   deletes its preview (the preview's own delete then gets `404`).
+- Disks, in a follow-up run of just `paid_service` (`20261213-195649-1b8a`): create (`201`), list,
+  retrieve, rename, list snapshots and delete. The first attempt got
+  `400 cannot add disk while there are pending deploys`, right after resume and scaling; the
+  scenario now waits for in-flight deploys first. The snapshot list still answers `200`, not the
+  spec's `201` (`disk-quirks.py`).
 
 - The static site lifecycle: create, trigger a deploy, cancel it (`200`), list deploys and events,
   suspend and resume (`202`), env vars, secret files, headers, routes, linking an env group, delete.
@@ -187,9 +192,8 @@ except the headers and route bodies, which need client code.
 
 ## Not covered
 
-- Disks and snapshots. `POST /disks` got `400 cannot add disk while there are pending deploys`,
-  because resume and scaling had just started deploys; the scenario now waits for them first, but
-  that hasn't run live yet.
+- Restoring a real snapshot. Render snapshots disks daily, so a disk that lives a few minutes has
+  none; the scenario's restore uses a made-up key and gets `400 failed to decode snapshot key`.
 - Paid Postgres and Key Value, anything streaming, and anything that needs a resource the scenarios
   don't create: workflows and sandboxes were only read, in the long-lived workspace. Free plans
   refused `scale`, the web service's `cache/purge` and the Postgres `export`.
