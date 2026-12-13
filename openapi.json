@@ -292,35 +292,40 @@
                           "items": {
                             "type": "string"
                           },
-                          "description": "The names of services that would be created as part of the Blueprint."
+                          "description": "The names of services that would be created as part of the Blueprint.",
+                          "nullable": true
                         },
                         "databases": {
                           "type": "array",
                           "items": {
                             "type": "string"
                           },
-                          "description": "The names of Render Postgres databases that would be created as part of the Blueprint."
+                          "description": "The names of Render Postgres databases that would be created as part of the Blueprint.",
+                          "nullable": true
                         },
                         "keyValue": {
                           "type": "array",
                           "items": {
                             "type": "string"
                           },
-                          "description": "The names of Render Key Value instances that would be created as part of the Blueprint."
+                          "description": "The names of Render Key Value instances that would be created as part of the Blueprint.",
+                          "nullable": true
                         },
                         "envGroups": {
                           "type": "array",
                           "items": {
                             "type": "string"
                           },
-                          "description": "The names of environment groups that would be created as part of the Blueprint."
+                          "description": "The names of environment groups that would be created as part of the Blueprint.",
+                          "nullable": true
                         },
                         "workflows": {
                           "type": "array",
                           "items": {
                             "type": "string"
                           },
-                          "description": "The names of workflows that would be created as part of the Blueprint."
+                          "description": "The names of workflows that would be created as part of the Blueprint.",
+                          "nullable": true
                         },
                         "totalActions": {
                           "type": "integer",
@@ -26938,7 +26943,38 @@
             "zero_downtime_redeploy_ended",
             "zero_downtime_redeploy_started",
             "auto_deploy_disabled",
-            "auto_deploy_enabled"
+            "auto_deploy_enabled",
+            "edge_cache_enabled",
+            "edge_cache_disabled",
+            "edge_cache_purged",
+            "workflow_version_ended",
+            "postgres_available",
+            "postgres_backup_completed",
+            "postgres_backup_failed",
+            "postgres_backup_started",
+            "postgres_cluster_leader_changed",
+            "postgres_connection_pool_changed",
+            "postgres_connection_pool_enabled_changed",
+            "postgres_created",
+            "postgres_disk_size_changed",
+            "postgres_disk_autoscaling_enabled_changed",
+            "postgres_ha_status_changed",
+            "postgres_restarted",
+            "postgres_unavailable",
+            "postgres_upgrade_failed",
+            "postgres_upgrade_started",
+            "postgres_upgrade_succeeded",
+            "postgres_restore_failed",
+            "postgres_restore_succeeded",
+            "postgres_read_replicas_changed",
+            "postgres_pitr_checkpoint_started",
+            "postgres_pitr_checkpoint_failed",
+            "postgres_pitr_checkpoint_completed",
+            "postgres_read_replica_stale",
+            "postgres_wal_archive_failed",
+            "key_value_available",
+            "key_value_config_restart",
+            "key_value_unhealthy"
           ]
         }
       }
@@ -32807,7 +32843,38 @@
                   "zero_downtime_redeploy_ended",
                   "zero_downtime_redeploy_started",
                   "auto_deploy_disabled",
-                  "auto_deploy_enabled"
+                  "auto_deploy_enabled",
+                  "edge_cache_enabled",
+                  "edge_cache_disabled",
+                  "edge_cache_purged",
+                  "workflow_version_ended",
+                  "postgres_available",
+                  "postgres_backup_completed",
+                  "postgres_backup_failed",
+                  "postgres_backup_started",
+                  "postgres_cluster_leader_changed",
+                  "postgres_connection_pool_changed",
+                  "postgres_connection_pool_enabled_changed",
+                  "postgres_created",
+                  "postgres_disk_size_changed",
+                  "postgres_disk_autoscaling_enabled_changed",
+                  "postgres_ha_status_changed",
+                  "postgres_restarted",
+                  "postgres_unavailable",
+                  "postgres_upgrade_failed",
+                  "postgres_upgrade_started",
+                  "postgres_upgrade_succeeded",
+                  "postgres_restore_failed",
+                  "postgres_restore_succeeded",
+                  "postgres_read_replicas_changed",
+                  "postgres_pitr_checkpoint_started",
+                  "postgres_pitr_checkpoint_failed",
+                  "postgres_pitr_checkpoint_completed",
+                  "postgres_read_replica_stale",
+                  "postgres_wal_archive_failed",
+                  "key_value_available",
+                  "key_value_config_restart",
+                  "key_value_unhealthy"
                 ]
               },
               "details": {

@@ -205,6 +205,16 @@ def test_list_all_rejects_non_list_bodies(tmp_path, body):
         client(tmp_path, fake).list_all("/services")
 
 
+def test_list_all_reads_null_as_empty_only_where_documented(tmp_path):
+    fake = FakeRender({})
+    fake.override[("GET", "/workflows")] = (200, b"null")
+    assert client(tmp_path, fake).list_all("/workflows") == []
+    for path in ("/services", "/projects"):
+        fake.override[("GET", path)] = (200, b"null")
+        with pytest.raises(lib.ListError):
+            client(tmp_path, fake).list_all(path)
+
+
 def test_null_environment_list_keeps_project_and_fails_the_sweep(tmp_path):
     fake = FakeRender(project_state(foreign_env=True))
     fake.override[("GET", "/environments")] = (200, b"null")
@@ -346,6 +356,77 @@ def test_guard_checks_resource_ids(tmp_path, body, params, allowed):
     else:
         with pytest.raises(lib.GuardError):
             lib.check_write("post" if body else "delete", path, body, OWN, led, params)
+
+
+@pytest.mark.parametrize("path,allowed", [
+    (f"/notification-settings/owners/{OWN}", True),
+    (f"/logs/streams/owner/{OWN}", True),
+    (f"/metrics-stream/{OWN}", True),
+    (f"/notification-settings/owners/{OTHER}", False),   # someone else's settings
+    (f"/services/{OWN}", False),                         # the owner ID only counts on settings paths
+])
+def test_guard_allows_the_owner_id_only_on_settings_paths(tmp_path, path, allowed):
+    led = lib.Ledger(tmp_path / "l.jsonl")
+    if allowed:
+        lib.check_write("patch", path, {}, OWN, led)
+    else:
+        with pytest.raises(lib.GuardError):
+            lib.check_write("patch", path, {}, OWN, led)
+
+
+@pytest.mark.parametrize("body", [
+    {"serviceIds": ["srv-otherotherother1"]},
+    {"deploy": {"serviceIds": ["srv-otherotherother1"]}},
+    {"serviceDetails": {"buildSourceId": "bsr-otherotherother"}},
+    {"envGroupIds": "evg-otherotherother"},
+])
+def test_guard_checks_nested_and_new_id_fields(tmp_path, body):
+    led = lib.Ledger(tmp_path / "l.jsonl")
+    led.add(SRV, "service", f"/services/{SRV}")
+    with pytest.raises(lib.GuardError, match="not created by this run"):
+        lib.check_write("post", f"/services/{SRV}/deploys", body, OWN, led)
+    lib.check_write("post", f"/services/{SRV}/deploys", {"deploy": {"serviceIds": [SRV]}}, OWN, led)
+
+
+@pytest.mark.parametrize("path,field,target,allowed", [
+    ("/task-runs", "task", "mine/add", True),
+    ("/flow-runs", "flow", "mine/pipeline", True),
+    ("/task-runs", "task", "theirs/add", False),
+    ("/task-runs", "task", "add", False),       # no workflow slug at all
+    ("/flow-runs", "flow", None, False),
+])
+def test_guard_starts_runs_only_in_this_runs_workflows(tmp_path, path, field, target, allowed):
+    led = lib.Ledger(tmp_path / "l.jsonl")
+    led.add("wfl-minemineminemine", "workflow", "/workflows/wfl-minemineminemine", "x", slug="mine")
+    body = {field: target, "input": []}
+    if allowed:
+        lib.check_write("post", path, body, OWN, led)
+    else:
+        with pytest.raises(lib.GuardError):
+            lib.check_write("post", path, body, OWN, led)
+
+
+def test_redis_alias_creates_must_be_free(tmp_path):
+    led = lib.Ledger(tmp_path / "l.jsonl")
+    lib.check_write("post", "/redis", {"ownerId": OWN, "plan": "free", "name": "x"}, OWN, led)
+    with pytest.raises(lib.GuardError):
+        lib.check_write("post", "/redis", {"ownerId": OWN, "plan": "starter", "name": "x"}, OWN, led)
+
+
+def test_multipart_writes_are_guarded_and_recorded(tmp_path):
+    fake = FakeRender({})
+    sent = []
+    fake.handle = lambda req: (sent.append(req), httpx.Response(200, json={"valid": True}))[1]
+    c = client(tmp_path, fake)
+    with pytest.raises(lib.GuardError):
+        c.request("post", "/blueprints/validate", form={"ownerId": OTHER}, files={"file": ("render.yaml", b"x")})
+    assert sent == []  # refused before anything was sent
+
+    c.request("post", "/blueprints/validate", form={"ownerId": OWN}, files={"file": ("render.yaml", b"x")})
+    assert sent[0].headers["content-type"].startswith("multipart/form-data")
+    c._exchanges.close()
+    ex = json.loads((tmp_path / "exchanges.jsonl").read_text().splitlines()[-1])
+    assert ex["requestBody"] == {"ownerId": OWN, "file": "<file render.yaml>"}
 
 
 # ------------------------------------------------------------------------------- run isolation

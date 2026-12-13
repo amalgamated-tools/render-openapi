@@ -1,6 +1,7 @@
 """A free static site from Render's public create-react-app example, built with a no-op command so a
 deploy costs seconds. Exercises the service's sub-resources: env vars, secret files, headers, routes,
-deploys, events, suspend/resume, and linking an env group."""
+deploys, events, custom domains, its notification override and log stream override, a cache purge,
+suspend/resume, and linking an env group."""
 import time
 
 from . import delete, name, try_step, wait_for
@@ -85,6 +86,37 @@ def run(c, run_id):
             c.request("get", f"/services/{sid}/deploys/{d['id']}")
         c.request("get", f"/services/{sid}/deploys")
         c.request("get", f"/services/{sid}/events")
+
+        # Custom domains. The domain is never verified (nobody points DNS at it), which is fine:
+        # verify only asks Render to look again.
+        domain = f"{name(run_id, 'dom')}.example.com"
+        added = try_step("add domain", lambda: c.ok("post", f"/services/{sid}/custom-domains", json_body={"name": domain}))
+        for d in added if isinstance(added, list) else [added] if isinstance(added, dict) else []:
+            if isinstance(d, dict) and d.get("id"):
+                c.ledger.add(d["id"], "custom-domain")  # deleted with the service
+                c.request("get", f"/services/{sid}/custom-domains/{d['id']}")
+        c.request("get", f"/services/{sid}/custom-domains")
+        c.request("get", f"/services/{sid}/custom-domains/{domain}")
+        c.request("post", f"/services/{sid}/custom-domains/{domain}/verify")
+        c.request("delete", f"/services/{sid}/custom-domains/{domain}")
+
+        # Per-service settings: a notification override and a log stream override. Both go with
+        # the service, but each is put back to its default first so the DELETE is exercised.
+        c.request("get", f"/notification-settings/overrides/services/{sid}")
+        try_step("notification override", lambda: c.ok("patch", f"/notification-settings/overrides/services/{sid}",
+                                                        json_body={"notificationsToSend": "failure",
+                                                                   "previewNotificationsEnabled": "false"}))
+        c.request("get", f"/notification-settings/overrides/services/{sid}")
+        try_step("notification override reset", lambda: c.ok("patch", f"/notification-settings/overrides/services/{sid}",
+                                                              json_body={"notificationsToSend": "default",
+                                                                         "previewNotificationsEnabled": "default"}))
+        c.request("get", f"/logs/streams/resource/{sid}")
+        try_step("log stream override", lambda: c.ok("put", f"/logs/streams/resource/{sid}", json_body={"setting": "drop"}))
+        c.request("get", f"/logs/streams/resource/{sid}")
+        c.request("delete", f"/logs/streams/resource/{sid}")
+
+        # Documented for web services with caching on; what a static site answers is a finding too.
+        c.request("post", f"/services/{sid}/cache/purge")
 
         # Routes on a static site are fine; suspend/resume
         try_step("suspend", lambda: c.ok("post", f"/services/{sid}/suspend"))

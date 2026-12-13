@@ -19,14 +19,16 @@ from typing import Any, Callable
 from lib import ListError, error_message, foreign_environments
 
 # Order matters only for readability of the exchange log; each scenario is self-contained.
-ORDER = ["env_groups", "webhooks", "projects", "registry_credentials", "static_site", "key_value", "postgres"]
+ORDER = ["workspace", "env_groups", "webhooks", "projects", "registry_credentials", "static_site", "web_service",
+         "key_value", "postgres"]
 
 
 # Every suffix a scenario names a resource with. The sweep matches this run's leftovers by exact
 # name, not by prefix, so run `test` never claims `conformance-test-other-prj` from run `test-other`.
 SUFFIXES = {
-    "evg", "evg-renamed", "kv", "kv-renamed", "pg", "pg-renamed", "prj", "prj-evg", "prj-renamed",
-    "rgc", "rgc-renamed", "srv", "srv-evg", "srv-renamed", "whk",
+    "bs", "bs-evg", "bs-renamed", "dom", "evg", "evg-renamed", "kv", "kv-redis", "kv-renamed", "pg",
+    "pg-renamed", "prj", "prj-evg", "prj-renamed", "rgc", "rgc-renamed", "srv", "srv-evg", "srv-renamed",
+    "web", "web-renamed", "whk",
 }
 
 

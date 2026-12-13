@@ -67,6 +67,7 @@ The spec marks these required and non-nullable. A strict decoder fails the whole
 | `GET /logs/streams/resource` (the whole body) | `null` instead of `[]` when nothing matches | 2026-12-12: still `null` | `stream-quirks.py` |
 | `GET /logs/values` (the whole body) | `null` instead of `[]` when the window has no values | 2026-12-13 | `stream-quirks.py` |
 | `GET /metrics/filters/path` (the whole body) | `null` instead of `[]` for a service with no logs yet | 2026-12-13 | `metrics-quirks.py` |
+| `POST /blueprints/validate` → `plan.services`, `plan.databases`, `plan.keyValue`, `plan.envGroups`, `plan.workflows` | `null` instead of `[]` for each kind the Blueprint creates none of | 2026-12-13: a Blueprint with one service got `null` for the other four | `blueprint-quirks.py` |
 | `GET /workflows`, `GET /workflowversions`, `GET /tasks` (the whole body) | `null` instead of `[]` when the workspace has none | 2026-12-12; 2026-12-13: `null` on an empty workspace (`/task-runs`, `/flows`, `/flow-runs` send `[]`) | `workflow-quirks.py` |
 
 For object properties, these patches drop the field from `required` without marking it `nullable`.
@@ -97,6 +98,7 @@ values.
 |---|---|---|---|
 | `postgresPlans` (on `postgres.plan` and `postgresDetail.plan`) | `starter_legacy`, and possibly other legacy plan codes | 2026-08: one database on this plan failed a list of 42 | `widen-enums.py` |
 | `postgresVersion` | `"10"` (versions Render no longer offers for new databases) | 2026-08 | `widen-enums.py` |
+| Service event `type` on `GET /services/{id}/events` | `edge_cache_purged`, and every other type `GET /events/{eventId}` lists but the list's enum doesn't (44 values against 69) | 2026-12-13: after a cache purge | `freeform-event-details.py` (gives the list the single event's enum) |
 
 In a language whose decoder rejects unknown enum values (Swift, Rust with serde, Python enums
 constructed from strings), any one of these fails the whole list.
@@ -150,6 +152,8 @@ error handling the spec documents for that operation.
 | `GET /disks/{diskId}/snapshots` | `201` (on a GET) | `200` | 2026-11 | `disk-quirks.py` |
 | `PUT /services/{id}/secret-files/{name}` | `201` | `200` | 2026-12-13: still `200` | **Client code**: accept any 2xx |
 | `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | 2026-12-13: still `200` | **Client code**: accept any 2xx |
+| `POST /services/{id}/cache/purge` | `202` | `200`, empty body | 2026-12-13 | **Client code**: accept any 2xx |
+| `POST /postgres/{id}/credentials` | `202` | `201`, body `{}` | 2026-12-13 | **Client code**: accept any 2xx, and list the credentials to read the new user |
 | `GET /services/{id}/routes`, `GET /services/{id}/headers` on a service that isn't a static site | `406` | `400` "invalid service type. Only static sites have routes" | 2026-08 | **Client code**: routes and headers exist only on static sites |
 | `DELETE /environments/{id}` on a project's last environment | a refusal should be a `4xx` | `500 internal server error`. Deleting the project afterwards works and removes the environment. | 2026-12-13 | **Client code**: delete the project instead of its last environment |
 | Most operations, with a key that lacks access | `403` not documented on most operations (e.g. `GET /build-sources`, the Postgres `connection-info`, `credentials`, `export` and `query/*` endpoints) | `403` | 2026-12-13 | **Client code**: treat `403` as a permissions error on any operation |

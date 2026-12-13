@@ -140,8 +140,16 @@ class Ledger:
     def ids(self) -> set[str]:
         return {e["id"] for e in self.entries}
 
-    def add(self, id: str, kind: str, delete: str | None = None, name: str | None = None) -> None:
+    @property
+    def slugs(self) -> set[str]:
+        """Slugs of this run's workflows: task and flow runs name their workflow by slug."""
+        return {e["slug"] for e in self.entries if e.get("slug")}
+
+    def add(self, id: str, kind: str, delete: str | None = None, name: str | None = None,
+            slug: str | None = None) -> None:
         e = {"id": id, "kind": kind, "delete": delete, "name": name, "at": now_iso()}
+        if slug:
+            e["slug"] = slug
         self.entries.append(e)
         with self.path.open("a") as f:
             f.write(json.dumps(e) + "\n")
@@ -157,32 +165,62 @@ class ListError(Exception):
     """A list couldn't be read to its end."""
 
 
-FREE_ONLY = {"/postgres": "plan", "/key-value": "plan"}
+FREE_ONLY = {"/postgres": "plan", "/key-value": "plan", "/redis": "plan"}
+
+# Workspace-wide settings, addressed by the owner ID itself rather than by a resource this run made.
+# Only these paths may carry the conformance owner's ID; the scenario that writes them puts back
+# what it found.
+OWNER_PATHS = ("/notification-settings/owners/", "/logs/streams/owner/", "/metrics-stream/")
+
+# Body and query fields that name other resources. Every ID in them must be this run's, as in the
+# path. `deploy` is nested: build-source builds and links pick services to deploy with it.
+ID_FIELDS = ("resourceIds", "serviceIds", "envGroupIds", "environmentIds", "projectId", "environmentId",
+             "workflowId", "serviceId", "sandboxGroupId", "buildSourceId")
+
+# Runs are started by naming a task or flow as `<workflow slug>/<name>`, not by ID.
+RUN_STARTS = {"task-runs": "task", "flow-runs": "flow"}
+
+
+def _ids_in(src: Any) -> list[tuple[str, str]]:
+    """(field, id) for every ID field in a body or query, including `deploy.serviceIds` and
+    `serviceDetails.buildSourceId`."""
+    if not isinstance(src, dict):
+        return []
+    out = []
+    for k in ID_FIELDS:
+        v = src.get(k)
+        out += [(k, i) for i in ([v] if isinstance(v, str) else v if isinstance(v, list) else [])]
+    for nested in ("deploy", "serviceDetails"):
+        out += [(f"{nested}.{k}", i) for k, i in _ids_in(src.get(nested))]
+    return out
 
 
 def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, params: dict | None = None) -> None:
     """Refuse any write that could touch something other than this run's own free resources."""
     segs = [s for s in path.split("/") if s]
-    foreign = [s for s in segs if ID_RE.match(s) and s not in ledger.ids]
+    owner_path = path.startswith(OWNER_PATHS) and segs[-1] == owner
+    foreign = [s for s in segs if ID_RE.match(s) and s not in ledger.ids and not (owner_path and s == owner)]
     if foreign:
         raise GuardError(f"{method.upper()} {path}: {', '.join(foreign)} was not created by this run")
     # IDs can also travel in the body or the query (POST/DELETE /environments/{id}/resources move
     # and unlink `resourceIds`); every one of those must be this run's too.
     for where, src in (("body", body), ("query", params)):
-        ids = src.get("resourceIds") if isinstance(src, dict) else None
-        ids = [ids] if isinstance(ids, str) else ids or []
-        foreign = [i for i in ids if i not in ledger.ids]
+        foreign = [f"{k} {i}" for k, i in _ids_in(src) if i not in ledger.ids]
         if foreign:
-            raise GuardError(f"{method.upper()} {path}: {where} resourceIds {', '.join(map(str, foreign))} "
-                             "were not created by this run")
+            raise GuardError(f"{method.upper()} {path}: {where} {', '.join(foreign)} "
+                             f"{'was' if len(foreign) == 1 else 'were'} not created by this run")
+    if method == "post" and len(segs) == 1 and segs[0] in RUN_STARTS:
+        field_ = RUN_STARTS[segs[0]]
+        target = body.get(field_) if isinstance(body, dict) else None
+        slug = target.split("/", 1)[0] if isinstance(target, str) and "/" in target else None
+        if slug not in ledger.slugs:
+            raise GuardError(f"POST {path}: {field_} {target!r} is not in a workflow this run created")
     if isinstance(body, dict):
         if "ownerId" in body and body["ownerId"] != owner:
             raise GuardError(f"{method.upper()} {path}: ownerId {body['ownerId']} is not the conformance owner")
-        if method == "post" and len(segs) == 1 and "ownerId" not in body and segs[0] not in ("environments",):
+        if (method == "post" and len(segs) == 1 and "ownerId" not in body
+                and segs[0] not in ("environments", "workflowversions", *RUN_STARTS)):
             raise GuardError(f"POST {path}: create body has no ownerId")
-        for k in ("projectId", "environmentId"):
-            if k in body and body[k] not in ledger.ids:
-                raise GuardError(f"{method.upper()} {path}: {k} {body[k]} was not created by this run")
         plan = body.get("plan")
         if plan is None and isinstance(body.get("serviceDetails"), dict):
             plan = body["serviceDetails"].get("plan")
@@ -195,6 +233,10 @@ def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, p
 
 
 # -------------------------------------------------------------------------------------------- client
+
+# Lists Render answers with null, not [], when the workspace has none (api-accommodations.md).
+NULL_WHEN_EMPTY = frozenset({"/workflows", "/workflowversions", "/tasks"})
+
 
 @dataclass
 class Client:
@@ -218,15 +260,20 @@ class Client:
         self._exchanges = (self.run_dir / "exchanges.jsonl").open("a")
 
     def request(self, method: str, path: str, *, params: dict | None = None, json_body: Any = None,
-                record: bool = True) -> httpx.Response:
+                form: dict | None = None, files: dict | None = None, record: bool = True) -> httpx.Response:
+        """`form` and `files` send multipart/form-data instead of JSON; the guard checks `form`
+        as it would a JSON body."""
         method = method.lower()
         if method != "get":
             if not self.writes_allowed:
                 raise GuardError(f"{method.upper()} {path}: writes are off (owner check failed or --reads-only)")
-            check_write(method, path, json_body, self.owner, self.ledger, params)
+            check_write(method, path, json_body if form is None else form, self.owner, self.ledger, params)
         for attempt in range(6):
-            resp = self._http.request(method.upper(), path, params=params,
-                                      json=json_body if json_body is not None else None)
+            if form is not None or files is not None:
+                resp = self._http.request(method.upper(), path, params=params, data=form, files=files)
+            else:
+                resp = self._http.request(method.upper(), path, params=params,
+                                          json=json_body if json_body is not None else None)
             if resp.status_code == 429:
                 # Ratelimit-Reset can be 0 while the limit still holds, so never wait less than the
                 # exponential backoff.
@@ -244,7 +291,10 @@ class Client:
         if remaining is not None and remaining.isdigit() and int(remaining) <= 2:
             time.sleep(min(float(resp.headers.get("Ratelimit-Reset", "5") or 5), 120))
         if record:
-            self._record(method, path, params, json_body, resp)
+            sent = json_body
+            if form is not None or files is not None:
+                sent = dict(form or {}) | {k: f"<file {v[0] if isinstance(v, tuple) else k}>" for k, v in (files or {}).items()}
+            self._record(method, path, params, sent, resp)
         return resp
 
     def _record(self, method, path, params, body, resp):
@@ -295,8 +345,10 @@ class Client:
                 body = resp.json()
             except ValueError as exc:
                 raise ListError(f"GET {path} page {page + 1}: invalid JSON") from exc
-            # Some lists say "empty" with null (docs/api-accommodations.md), but none this is used
-            # for: the sweep's inventories and ownership lists. There a null could hide what's left.
+            # A few lists say "empty" with null (docs/api-accommodations.md). Only those, and only on
+            # the first page, may read null as empty; anywhere else a null could hide what's left.
+            if body is None and page == 0 and path in NULL_WHEN_EMPTY:
+                return items
             if not isinstance(body, list):
                 raise ListError(f"GET {path} page {page + 1}: expected a list, got {type(body).__name__}")
             items += [unwrap(x) for x in body]

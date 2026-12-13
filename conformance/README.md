@@ -65,8 +65,11 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
 ## What it does
 
 1. **Write scenarios** (`scenarios/`): env groups, webhooks, projects and environments, registry
-   credentials, a free static site (env vars, secret files, headers, routes, deploys,
-   suspend/resume, env group linking), free Key Value and free Postgres. Each one creates
+   credentials, workspace settings (notification settings, which it restores, and Blueprint
+   validation), a free static site (env vars, secret files, headers, routes, custom domains,
+   deploys, suspend/resume, env group linking, cache purge), a free Node web service (deploys,
+   rollback, restart, and a build source built from the same repo), free Key Value (including the
+   `/redis` aliases) and free Postgres (database users, restart, suspend/resume). Each one creates
    `conformance-<run-id>-…` resources, reads them back and updates them. Its deletes are queued,
    not run, so the crawl sees the resources.
 2. **Read crawl**: every `GET` in `openapi.json`. It starts with operations that have no path
@@ -160,5 +163,10 @@ schema, so a schema failure here means its types are wrong, not that it crashes.
 - Swift replay through render-swift.
 - A scheduled GitHub Action. It would need the scoped key and the owner ID as secrets. Add it once
   a few manual runs show cleanup is reliable.
-- Write operations with no scenario: anything paid, or that needs a resource the harness won't
-  create (disks, custom domains, blueprints, workflows, sandboxes). They appear under "Not exercised".
+- Write operations with no scenario: anything paid (disks, scaling, autoscaling, jobs, cron runs),
+  or that needs a resource the harness won't create (workflows, sandboxes, Blueprint syncs). They
+  appear under "Not exercised".
+- Build sources, unless the key has the `buildsources.read_write` scope. Without it the scenario's
+  `POST /build-sources` is refused with a `403` and the rest of that part is skipped.
+- Workspace log and metrics streams. Render tests the endpoint before saving, so the placeholder
+  endpoints are refused with a `400`.

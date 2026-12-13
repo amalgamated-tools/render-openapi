@@ -5,34 +5,37 @@ official Python SDK coped with the same responses. The harness and how to rerun 
 [`conformance/README.md`](../conformance/README.md). The running list of every known difference
 between the API and its spec, with the fix for each, is in
 [`api-accommodations.md`](api-accommodations.md). This page is a dated snapshot. It describes the
-latest run (`20261213-024449`), and says where an earlier run the same day differed.
+latest runs (`20261213-061956-70bd` for writes, `20261213-043301-51f2-reads` for reads), and says
+where an earlier run the same day differed.
 
 ## The runs
 
 - **A throwaway workspace.** Write scenarios created env groups, webhooks, a project with
-  environments, a registry credential, a static site, a Key Value instance and a Postgres database,
-  all on free plans. A read crawl ran while they existed, then everything was deleted. The cleanup
-  sweep found nothing left over. 145 operations were called.
+  environments, a registry credential, a static site with a custom domain, a Node web service, a
+  Key Value instance and a Postgres database, all on free plans, and changed the workspace's
+  notification settings and put them back. A read crawl ran while they existed, then everything was
+  deleted. The cleanup sweep found nothing left over. 175 operations were called.
 - **A long-lived personal workspace, read-only.** A crawl with a read-only key, to reach
   older data the throwaway workspace can't have. 98 operations were called.
 
 Each response was validated against Render's published spec (`upstream.json`) and against the
 patched spec (`openapi.json`), and replayed through the official Python SDK's generated decoders
-(render-oss/sdk at `6f30cb9e`, 2026-12-11).
+(render-oss/sdk at `c01c4f6a`, 2026-12-12).
 
 | | Throwaway workspace | Read-only workspace |
 |---|---|---|
-| Matches Render's spec | 99 | 49 |
-| Needs a patch, and the patch fixes it | 9 | 5 |
-| Drift that clients handle in code (documented) | 2 | 0 |
+| Matches Render's spec | 121 | 49 |
+| Needs a patch, and the patch fixes it | 10 | 5 |
+| Drift that clients handle in code (documented) | 4 | 0 |
+| Patched, but only failures were seen ("success not seen") | 4 | 0 |
 | Patched, but this data didn't show the quirk ("possibly fixed") | 35 | 34 |
-| Refused by the read-only key (403) | n/a | 10 |
+| Refused by the key (403) | 1 | 10 |
 | **New drift after patching** | **0** | **0** |
 
-The earlier run that day called 133 and 87 operations. The latest run reached more because the
-crawl now waits for an ID that a later list supplies (the nine Postgres metrics, blueprints and
-blueprint syncs), because the static site scenario ran to the end, and because it sends `quantile`
-to `GET /metrics/http-latency`.
+Earlier write runs that day called 133 and then 145 operations. The latest added the `workspace`
+and `web_service` scenarios and extended the static site, Key Value and Postgres ones. Its one
+refusal is `POST /build-sources`: the conformance key doesn't have the `buildsources.read_write`
+scope (see [Not covered](#not-covered)).
 
 ## Every difference seen
 
@@ -47,6 +50,7 @@ All of these are also in `api-accommodations.md`, with the patch or client code 
 | `GET /logs/streams/resource` | an array | `null` when there are no streams | Both | `stream-quirks.py` |
 | `GET /metrics/filters/path` | an array | `null` for a service with no logs yet | Throwaway workspace | `metrics-quirks.py` |
 | `GET /webhooks`, `GET /webhooks/{id}` → `eventFilter` | an array | `null` for a webhook that gets every event | Read-only workspace | `webhook-quirks.py` |
+| `POST /blueprints/validate` → `plan.databases`, `keyValue`, `envGroups`, `workflows` | an array | `null` for each kind the Blueprint creates none of | Throwaway workspace | `blueprint-quirks.py` |
 
 `GET /task-runs`, `GET /flows` and `GET /flow-runs` send `[]` on the same empty workspace, so the
 `null`s aren't deliberate.
@@ -57,6 +61,7 @@ All of these are also in `api-accommodations.md`, with the patch or client code 
 |---|---|---|---|---|
 | `GET /env-groups` | A bare array of env groups | Each item wrapped as `{cursor, envGroup}`, like every other list | Throwaway workspace | `envelope-env-groups.py` |
 | `GET /metrics/bandwidth-sources` | `{data: [...]}` | The usual array of series (`[]` when there's no traffic) | Both | `metrics-quirks.py` |
+| `GET /services/{id}/events` | Event `type` from a 44-value enum | `edge_cache_purged`, which only `GET /events/{id}`'s 69-value enum lists | Throwaway workspace | `freeform-event-details.py` |
 | `GET /events/{id}` | Event `details` matching one of about 70 schemas | `details` without fields some of those schemas require, such as `workflowVersionId` | Throwaway workspace | `freeform-event-details.py` |
 | `POST /services/{id}/headers` | `{"headers": header}` | The bare header object | Throwaway workspace | Client code |
 | `PATCH /services/{id}/routes/{routeId}` | `{"headers": route}` | The bare route object | Throwaway workspace | Client code |
@@ -71,6 +76,8 @@ Python SDK decodes both "successfully" into an empty result, so the caller silen
 |---|---|---|---|
 | `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | Throwaway workspace |
 | `PUT /services/{id}/secret-files/{name}` | `201` | `200` | Throwaway workspace |
+| `POST /services/{id}/cache/purge` | `202` | `200`, empty body | Throwaway workspace |
+| `POST /postgres/{id}/credentials` | `202` | `201`, body `{}` | Throwaway workspace |
 | `DELETE /environments/{id}` on a project's last environment | a 4xx, or success | `500 internal server error` | Throwaway workspace, both runs |
 
 Deleting the project right after the `500` succeeded and took the environment with it. A refusal
@@ -101,7 +108,14 @@ Both workspaces answered `404` on `GET /logs/streams/owner/{ownerId}` and
 
 ## Confirmed working
 
-These were exercised for the first time in the latest run and matched the spec:
+These were exercised for the first time in the latest runs and matched the spec:
+
+- Workspace notification settings (read, change, restore) and Blueprint validation, for a valid
+  and an invalid Blueprint (apart from the `null` plan lists).
+- A free web service: create, a second deploy, rollback, restart, instances.
+- Static site custom domains (create, verify, delete), its notification and log stream overrides.
+- Key Value suspend and resume, and every deprecated `/redis` alias, including `POST /redis`.
+- Postgres database user create, restart, suspend and resume.
 
 - The static site lifecycle: create, trigger a deploy, cancel it (`200`), list deploys and events,
   suspend and resume (`202`), env vars, secret files, headers, routes, linking an env group, delete.
@@ -130,12 +144,15 @@ the latest run:
 | `GET /metrics/bandwidth-sources` | `ValueError: dictionary update sequence element #0 has length 3; 2 is required` | Any service with bandwidth data |
 | `GET /webhooks`, `GET /webhooks/{id}` | `TypeError: 'NoneType' object is not iterable` | Any webhook with no event filter |
 | `GET /workflows`, `GET /workflowversions`, `GET /tasks` | `TypeError: 'NoneType' object is not iterable` | A workspace with no workflows |
+| `GET /services/{id}/events` | `ValueError: 'edge_cache_purged' is not a valid ServiceEventType` | Any service whose cache was purged in the window |
 | `GET /logs/streams/resource` | `TypeError: 'NoneType' object is not iterable` | No resource log streams configured |
 | `DELETE /env-groups/{id}/services/{serviceId}` | `UnexpectedStatus: Unexpected status code: 200` | Every call, with `raise_on_unexpected_status=True` |
 | `PUT /services/{id}/secret-files/{name}` | `UnexpectedStatus: Unexpected status code: 200` | Every call, with `raise_on_unexpected_status=True` |
+| `POST /services/{id}/cache/purge` | `UnexpectedStatus: Unexpected status code: 200` | Every call, with `raise_on_unexpected_status=True` |
+| `POST /postgres/{id}/credentials` | `UnexpectedStatus: Unexpected status code: 201` | Every call, with `raise_on_unexpected_status=True` |
 | The nine operations refused by the read-only key | `UnexpectedStatus: Unexpected status code: 403` | A key without access, with `raise_on_unexpected_status=True` |
 
-The first five are the serious ones: a common call raises on ordinary data, and the caller can't
+The first six are the serious ones: a common call raises on ordinary data, and the caller can't
 work around it short of bypassing the decoder. Listing env groups and listing webhooks fail for most
 real workspaces. `GET /metrics/bandwidth-sources` decodes when the list is empty (`[]`, as in the
 read-only workspace) and fails once there is traffic.
@@ -148,7 +165,7 @@ These don't raise, but return the wrong thing:
   accept.
 
 The status-code failures only raise when the client is created with
-`raise_on_unexpected_status=True`. Otherwise the call returns no parsed body. For the two writes,
+`raise_on_unexpected_status=True`. Otherwise the call returns no parsed body. For the four writes,
 the write itself has succeeded.
 
 The fix for all of these is upstream: the patches in `Scripts/` describe what Render actually sends,
@@ -157,9 +174,15 @@ except the headers and route bodies, which need client code.
 
 ## Not covered
 
-- Anything that costs money (paid plans, disks, custom domains, scaling), anything streaming, and
-  anything that needs a resource the scenarios don't create: blueprints, workflows and sandboxes
-  were only read, in the long-lived workspace.
+- Anything that costs money (paid plans, disks, autoscaling, scaling, jobs, cron runs), anything
+  streaming, and anything that needs a resource the scenarios don't create: workflows and sandboxes
+  were only read, in the long-lived workspace. Free plans refused `scale`, the web service's
+  `cache/purge` and the Postgres `export`.
+- Build sources. Creating one needs a key with the `buildsources.read_write` scope. The API enforces
+  that scope on scoped keys, but the dashboard only offers the Build Sources category to workspaces
+  with the `ArtifactReuse` feature flag, so the conformance key can't get it.
+- Workspace log and metrics streams. Render tests the endpoint before saving one, so the scenario's
+  placeholder endpoints are refused with a `400`. Covering them needs a real log sink.
 - Legacy data: the throwaway workspace has none, so "possibly fixed" can't become "fixed" from
   these runs.
 - Retries after more than one consecutive `429`. The run saw three single `429`s, each cleared

@@ -46,6 +46,8 @@ from scenarios import SUFFIXES  # noqa: E402
 # (list path, ledger kind). Children before parents: a project's environments go before it.
 KINDS = [
     ("/services", "service"),
+    ("/build-sources", "build-source"),
+    ("/workflows", "workflow"),
     ("/key-value", "key-value"),
     ("/postgres", "postgres"),
     ("/env-groups", "env-group"),
@@ -54,6 +56,10 @@ KINDS = [
     ("/projects", "project"),
 ]
 LIST_PATH = {kind: path for path, kind in KINDS}
+
+# Kinds whose GET carries no owner: they're the workspace's if their parent is. The parent's path is
+# the first two segments of theirs (/sandbox-groups/{id}/credentials/{cid} -> /sandbox-groups/{id}).
+PARENT = {"sandbox-credential": "sandbox-group"}
 
 
 def _entry_id(item, path: str) -> str:
@@ -100,6 +106,9 @@ class Owned:
             raise ListError(f"GET {path}: expected an object, got {type(body).__name__}")
         if body.get("id") != id:
             raise ListError(f"GET {path}: answered with {body.get('id')!r}, not {id}")
+        if kind in PARENT:
+            parent = "/".join(path.split("/")[:3])
+            return self.check(PARENT[kind], parent.rsplit("/", 1)[1], parent)
         if kind == "environment":
             pid = body.get("projectId")
             if not isinstance(pid, str) or not pid:
