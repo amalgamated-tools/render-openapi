@@ -80,6 +80,7 @@ def run(c, run_id):
                      {"live", "build_failed", "update_failed", "canceled", "deactivated"}, timeout=300)
         d = try_step("deploy", lambda: c.ok("post", f"/services/{sid}/deploys", json_body={"clearCache": "do_not_clear"}))
         if isinstance(d, dict) and d.get("id"):
+            c.ledger.add(d["id"], "deploy")  # this run triggered it, so the guard lets it be cancelled
             c.request("post", f"/services/{sid}/deploys/{d['id']}/cancel")
             c.request("get", f"/services/{sid}/deploys/{d['id']}")
         c.request("get", f"/services/{sid}/deploys")
