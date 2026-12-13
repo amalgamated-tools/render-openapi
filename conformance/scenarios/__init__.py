@@ -24,7 +24,7 @@ ORDER = ["workspace", "env_groups", "webhooks", "projects", "registry_credential
          "key_value", "postgres"]
 # Run only with --paid: these create services on the starter plan, billed by the minute while they
 # exist (a run keeps them for well under an hour).
-PAID_ORDER = ["paid_service", "cron_job", "disk_restore"]
+PAID_ORDER = ["paid_service", "cron_job", "disk_restore", "sandboxes"]
 
 
 # Every suffix a scenario names a resource with. The sweep matches this run's leftovers by exact
@@ -33,7 +33,7 @@ SUFFIXES = {
     "bs", "bs-evg", "bs-renamed", "cron", "cron-renamed", "disk", "disk-renamed", "dom", "evg",
     "evg-renamed", "kv", "kv-redis", "kv-renamed", "paid", "paid-preview", "paid-renamed", "pg",
     "pg-renamed", "prj", "prj-evg", "prj-renamed", "rgc", "rgc-renamed", "srv", "srv-evg",
-    "srv-renamed", "web", "web-renamed", "whk",
+    "sbx", "sbx-build", "sbx-cred", "sbx-restored", "sbx-snap", "sbx-snap-fs", "srv-renamed", "web", "web-renamed", "whk",
 }
 
 

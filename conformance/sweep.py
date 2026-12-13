@@ -18,6 +18,9 @@ record.py calls sweep() at the end of every run, limited to that run.
    credentials), it appears in the list filtered to that workspace. No owner proof, no delete.
    A project (deleting one deletes its environments) goes only if every environment it holds is
    ledgered; a project holding any other environment is left alone, in this pass and the next.
+   Sandboxes are terminated rather than deleted, and are proven the workspace's through their
+   group. Builds, snapshots and credentials in the kept sandbox group are deleted like any other
+   ledgered resource; the group itself never is.
 2. Resources in the workspace named exactly as this run names things (`conformance-<run-id>-<suffix>`,
    suffixes from scenarios.SUFFIXES) but in no ledger are reported and kept: a name is not proof
    that this run created them (another checkout may use the same run ID, or someone may have made
@@ -26,7 +29,9 @@ record.py calls sweep() at the end of every run, limited to that run.
    found this way has no ledgered environments, so even then it goes only if it has none. Other
    `conformance-` resources belong to some other run (perhaps one still going, or the free
    database scenarios/postgres.py leaves alone), so they're only listed, unless
-   --delete-unledgered is given.
+   --delete-unledgered is given. Sandboxes and what's in the kept sandbox group aren't looked for
+   by name: a lost sandbox ends at its timeout, and a lost snapshot expires (lib._check_sandbox),
+   but a lost build or credential stays until someone deletes it.
 3. Exits non-zero if anything it set out to delete is still there, whether ledgered (re-read by ID)
    or found by name. A list or ownership lookup that fails counts as a failure, never as "gone".
 """
@@ -61,7 +66,12 @@ LIST_PATH = {kind: path for path, kind in KINDS}
 
 # Kinds whose GET carries no owner: they're the workspace's if their parent is. The parent's path is
 # the first two segments of theirs (/sandbox-groups/{id}/credentials/{cid} -> /sandbox-groups/{id}).
-PARENT = {"sandbox-credential": "sandbox-group"}
+PARENT = {"sandbox-credential": "sandbox-group", "sandbox-build": "sandbox-group",
+          "sandbox-snapshot": "sandbox-group"}
+
+# Kinds ended by a POST to their ledgered path rather than a DELETE. A terminated sandbox can still
+# be read, so it counts as gone once its status says so.
+TERMINATE = {"sandbox"}
 
 
 def _entry_id(item, path: str) -> str:
@@ -83,6 +93,7 @@ class Owned:
     def __init__(self, c: Client):
         self.c = c
         self._listed: dict[str, set[str]] = {}
+        self.names: dict[str, str] = {}  # names of resources checked, by ID
 
     def listed(self, list_path: str) -> set[str]:
         if list_path not in self._listed:
@@ -95,6 +106,8 @@ class Owned:
         means gone (a 404) or proven foreign (another owner, or absent from the workspace's list).
         Raises ListError when it can't be told: any other status, a body that isn't the resource
         asked for, an environment with no project."""
+        if kind in TERMINATE:
+            path = path.removesuffix("/terminate")  # the ledger holds the path that ends it
         resp = self.c.request("get", path, record=False)
         if resp.status_code == 404:
             return False
@@ -108,6 +121,16 @@ class Owned:
             raise ListError(f"GET {path}: expected an object, got {type(body).__name__}")
         if body.get("id") != id:
             raise ListError(f"GET {path}: answered with {body.get('id')!r}, not {id}")
+        if isinstance(body.get("name"), str):
+            self.names[id] = body["name"]
+        if kind == "sandbox":
+            # A sandbox carries no owner; its group does.
+            if body.get("status") == "terminated":
+                return False
+            gid = body.get("sandboxGroupId")
+            if not isinstance(gid, str) or not gid:
+                raise ListError(f"GET {path}: sandbox has no sandboxGroupId")
+            return self.check("sandbox-group", gid, f"/sandbox-groups/{gid}")
         if kind in PARENT:
             parent = "/".join(path.split("/")[:3])
             return self.check(PARENT[kind], parent.rsplit("/", 1)[1], parent)
@@ -201,9 +224,18 @@ def _sweep(c: Client, prefix: str, extra_ledgers: list[Path], delete_unledgered:
         done.add(e["id"])
         if not owned.check(e["kind"], e["id"], e["delete"]):
             continue
+        if e["kind"] in PARENT:
+            # Its parent may be the kept sandbox group, which the guard lets this run write into
+            # only once it's known as kept. Owned.check just read the parent's name.
+            parent = e["delete"].split("/")[2]
+            if owned.names.get(parent) == KEPT_NAME:
+                c.kept.add(parent)
         if e["kind"] == "project":
             # Deleted or not, it's re-read below: a project kept for a stranger environment counts as left.
             _delete_project(c, e["id"])
+        elif e["kind"] in TERMINATE:
+            print(f"  terminating {e['kind']} {e['id']} {e.get('name') or ''}")
+            c.request("post", e["delete"], record=False)
         else:
             print(f"  deleting {e['kind']} {e['id']} {e.get('name') or ''}")
             c.request("delete", e["delete"], record=False)

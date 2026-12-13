@@ -90,6 +90,14 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    suspended, and fails if it can't. A run stops without writing if the service or disk list fails,
    or if the service or disk named `conformance-kept` isn't the nginx service and `/var/conformance`
    disk this scenario creates. To remove it, delete `conformance-kept` in the dashboard.
+
+   `--paid` also runs `sandboxes`. The API can't delete a sandbox group, so it keeps one group named
+   `conformance-kept` across runs, and the sweep never touches it. Each run makes and removes a
+   credential (with versions), a build from a public Alpine image, two snapshots and two sandboxes
+   on the smallest plan with a short runtime timeout: A runs commands and a file round trip through
+   connect tokens, and B starts from A's snapshot and checks the file. The guard allows only the
+   run's own resources inside the group. Commands and files go to the sandbox with its short-lived
+   token, never the API key, and aren't recorded.
 2. **Read crawl**: every `GET` in `openapi.json`. It starts with operations that have no path
    parameters, and fills the others from IDs found in earlier responses. It stays within the
    conformance workspace (and any `--read-owner`). `out/<run>/crawl.json` says why any operation

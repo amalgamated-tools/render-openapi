@@ -189,20 +189,42 @@ OWNER_PATHS = ("/notification-settings/owners/", "/logs/streams/owner/", "/metri
 # Body and query fields that name other resources. Every ID in them must be this run's, as in the
 # path. `deploy` is nested: build-source builds and links pick services to deploy with it.
 ID_FIELDS = ("resourceIds", "serviceIds", "envGroupIds", "environmentIds", "projectId", "environmentId",
-             "workflowId", "serviceId", "sandboxGroupId", "buildSourceId")
+             "workflowId", "serviceId", "sandboxGroupId", "buildSourceId", "snapshotId", "buildId")
 
-# Resources kept between runs, so they live long enough for Render's daily disk snapshot. Both the
-# service and its disk carry this name. It can't be any run's `conformance-<run-id>-<suffix>`, and
-# the sweep skips it by name; nothing kept is ever put in a ledger.
+# Resources kept between runs: the service and disk scenarios/disk_restore.py keeps so they live
+# long enough for Render's daily disk snapshot, and the sandbox group scenarios/sandboxes.py keeps
+# because the API can't delete one. All carry this name. It can't be any run's
+# `conformance-<run-id>-<suffix>`, and the sweep skips it by name; nothing kept is ever put in a ledger.
 KEPT_NAME = "conformance-kept"
 
-# The only writes allowed on a kept resource (Client.kept), as templates with `{kept}` for its ID.
-# Never an update or a delete: the kept service and disk are removed by hand, if ever.
+# The only writes allowed on a kept resource (Client.kept), as templates with `{kept}` for its ID and
+# `{own}` for a resource this run created (in its ledger). Never a delete of the kept resource: it's
+# removed by hand, if ever. The group's one update is its concurrency limit, held to
+# MAX_SANDBOXES by _check_cost; everything else in it is this run's own credentials, builds and
+# snapshots.
 KEPT_WRITES = frozenset({
     ("post", "/services/{kept}/suspend"),
     ("post", "/services/{kept}/resume"),
     ("post", "/disks/{kept}/snapshots/restore"),
+    ("patch", "/sandbox-groups/{kept}"),
+    ("post", "/sandbox-groups/{kept}/credentials"),
+    ("patch", "/sandbox-groups/{kept}/credentials/{own}"),
+    ("delete", "/sandbox-groups/{kept}/credentials/{own}"),
+    ("post", "/sandbox-groups/{kept}/credentials/{own}/restore"),
+    ("post", "/sandbox-groups/{kept}/builds"),
+    ("delete", "/sandbox-groups/{kept}/builds/{own}"),
+    ("delete", "/sandbox-groups/{kept}/snapshots/{own}"),
 })
+
+# Sandboxes are billed for the time they run. Every one must name the smallest plan and both
+# timeouts, within these bounds: 0 turns a timeout off, and the default runtime one is a day. A
+# sandbox the run loses track of therefore ends itself within MAX_SANDBOX_SECONDS. Snapshots
+# must name a lifetime, so a lost one expires.
+SANDBOX_PLAN = "1c-2g"
+MAX_SANDBOX_SECONDS = 900
+MAX_IDLE_SECONDS = 300
+MAX_SNAPSHOT_TTL = 86400
+MAX_SANDBOXES = 2  # the kept group's concurrency limit
 
 # Runs are started by naming a task or flow as `<workflow slug>/<name>`, not by ID.
 RUN_STARTS = {"task-runs": "task", "flow-runs": "flow"}
@@ -244,12 +266,20 @@ def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, p
     if any(s in (".", "..") for s in segs):
         raise GuardError(f"{method.upper()} {path}: a write path may not contain '.' or '..' segments")
     owner_path = path.startswith(OWNER_PATHS) and segs[-1] == owner
+    # A sandbox group credential's ID is chosen by whoever made it, so it doesn't look like an ID
+    # and the check below wouldn't catch it. It must be this run's.
+    for i, s in enumerate(segs):
+        if i == 3 and segs[0] == "sandbox-groups" and segs[2] == "credentials" and s not in ledger.ids:
+            raise GuardError(f"{method.upper()} {path}: credential {s} was not created by this run")
     kept_segs = [s for s in segs if s in kept and s not in ledger.ids]
     if kept_segs:
-        tmpl = "/" + "/".join("{kept}" if s in kept_segs else s for s in segs)
+        tmpl = "/" + "/".join("{kept}" if s in kept_segs else "{own}" if s in ledger.ids else s for s in segs)
         if len(kept_segs) != 1 or (method, tmpl) not in KEPT_WRITES:
             raise GuardError(f"{method.upper()} {path}: {', '.join(kept_segs)} is kept between runs; "
-                             "only suspend, resume and snapshot restore may touch it")
+                             "only the writes in KEPT_WRITES may touch it")
+    # The sandbox group can't be deleted, so the only one a run may create is the kept one.
+    if method == "post" and segs == ["sandbox-groups"] and (body or {}).get("name") != KEPT_NAME:
+        raise GuardError(f"POST {path}: a sandbox group can't be deleted, so it must be named {KEPT_NAME}")
     foreign = [s for s in segs if ID_RE.match(s) and s not in ledger.ids and s not in kept_segs
                and not (owner_path and s == owner)]
     if foreign:
@@ -262,7 +292,9 @@ def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, p
         raise GuardError(f"{method.upper()} {path}: a write's query parameters must be a dict, "
                          f"not {type(params).__name__}")
     for where, src in (("body", body), ("query", params)):
-        foreign = [f"{k} {i}" for k, i in _ids_in(src) if i not in ledger.ids]
+        # The kept sandbox group may be named in one place only: as the group a new sandbox runs in.
+        foreign = [f"{k} {i}" for k, i in _ids_in(src) if i not in ledger.ids
+                   and not (i in kept and method == "post" and segs == ["sandboxes"] and k == "sandboxGroupId")]
         if foreign:
             raise GuardError(f"{method.upper()} {path}: {where} {', '.join(foreign)} "
                              f"{'was' if len(foreign) == 1 else 'were'} not created by this run")
@@ -286,7 +318,8 @@ def _check_cost(method: str, path: str, segs: list[str], body: dict, paid: bool)
     details = body.get("serviceDetails") if isinstance(body.get("serviceDetails"), dict) else {}
     allowed = {"free", PAID_PLAN} if paid and segs[0] not in FREE_ONLY else {"free"}
     # Every plan given is checked on its own: one field mustn't stand in for another that Render reads.
-    for plan in (body.get("plan"), details.get("plan")):
+    # Sandbox plans are named differently; _check_sandbox holds a sandbox to the smallest.
+    for plan in (body.get("plan"), details.get("plan")) if segs[0] != "sandboxes" else ():
         if plan is not None and plan not in allowed:
             raise GuardError(f"{where}: plan {plan!r} is not allowed ({' or '.join(sorted(allowed))})")
     # A create without a plan gets Render's default, which is paid for everything but static sites.
@@ -296,6 +329,16 @@ def _check_cost(method: str, path: str, segs: list[str], body: dict, paid: bool)
         raise GuardError(f"POST {path}: a create must name its plan")
     if create and segs[0] == "services" and body.get("type") != "static_site" and details.get("plan") is None:
         raise GuardError(f"POST {path}: a create must name its plan in serviceDetails")
+    if method == "post" and segs == ["sandboxes"]:
+        _check_sandbox(where, body, paid)
+    if method == "post" and len(segs) == 3 and segs[0] == "sandboxes" and segs[2] == "snapshots":
+        ttl = body.get("ttlSeconds")
+        if not isinstance(ttl, int) or isinstance(ttl, bool) or not 0 < ttl <= MAX_SNAPSHOT_TTL:
+            raise GuardError(f"{where}: a snapshot must name ttlSeconds between 1 and {MAX_SNAPSHOT_TTL}, not {ttl!r}")
+    if method == "patch" and len(segs) == 2 and segs[0] == "sandbox-groups":
+        n = body.get("concurrencyLimit")
+        if set(body) != {"concurrencyLimit"} or not isinstance(n, int) or isinstance(n, bool) or not 0 < n <= MAX_SANDBOXES:
+            raise GuardError(f"{where}: only concurrencyLimit, from 1 to {MAX_SANDBOXES}, may change, not {body!r}")
     if "planId" in body:
         raise GuardError(f"{where}: planId is not allowed; a job runs on its service's plan")
     for src in (body, details):
@@ -315,6 +358,30 @@ def _check_cost(method: str, path: str, segs: list[str], body: dict, paid: bool)
         raise GuardError(f"{where}: a disk must name its sizeGB")
     if isinstance(disk, dict) and "sizeGB" in disk and (not isinstance(disk["sizeGB"], int) or disk["sizeGB"] > MAX_DISK_GB):
         raise GuardError(f"{where}: disk sizeGB {disk['sizeGB']!r} is over {MAX_DISK_GB}")
+
+
+def _bounded(v: Any, low: int, high: int) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and low <= v <= high
+
+
+def _check_sandbox(where: str, body: dict, paid: bool) -> None:
+    """A new sandbox: billed while it runs, so --paid, the smallest plan, and both timeouts set and
+    short. It's made from this run's own build or snapshot by ID, or the base image; a name could
+    pick up another run's."""
+    if not paid:
+        raise GuardError(f"{where}: a sandbox needs --paid")
+    if body.get("plan") != SANDBOX_PLAN:
+        raise GuardError(f"{where}: a sandbox must name plan {SANDBOX_PLAN!r}, not {body.get('plan')!r}")
+    if not _bounded(body.get("timeoutSeconds"), 60, MAX_SANDBOX_SECONDS):
+        raise GuardError(f"{where}: timeoutSeconds must be from 60 to {MAX_SANDBOX_SECONDS}, not {body.get('timeoutSeconds')!r}")
+    if not _bounded(body.get("idleTimeoutSeconds"), 60, MAX_IDLE_SECONDS):
+        raise GuardError(f"{where}: idleTimeoutSeconds must be from 60 to {MAX_IDLE_SECONDS}, "
+                         f"not {body.get('idleTimeoutSeconds')!r}")
+    if "sandboxGroupId" not in body:
+        raise GuardError(f"{where}: a sandbox must name its sandboxGroupId; the default group isn't the kept one")
+    for k in ("snapshotName", "buildName"):
+        if k in body:
+            raise GuardError(f"{where}: {k} may pick another run's {k[:-4]}; use its ID")
 
 
 def _check_multipart(method: str, path: str, json_body: Any, form: Any, files: Any) -> None:
