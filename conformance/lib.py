@@ -30,7 +30,7 @@ NAME_PREFIX = "conformance-"
 SECRET_KEYS = {
     "value", "content", "password", "authToken", "token", "secret",
     "connectionString", "internalConnectionString", "externalConnectionString", "psqlCommand",
-    "redisCLICommand", "cliCommand",
+    "redisCLICommand", "cliCommand", "internalConnectionPoolString", "externalConnectionPoolString",
 }
 
 # Render resource IDs: a short type prefix, a dash, a long lowercase id, and for datastores a
@@ -161,12 +161,21 @@ class ListError(Exception):
 FREE_ONLY = {"/postgres": "plan", "/key-value": "plan"}
 
 
-def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger) -> None:
+def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, params: dict | None = None) -> None:
     """Refuse any write that could touch something other than this run's own free resources."""
     segs = [s for s in path.split("/") if s]
     foreign = [s for s in segs if ID_RE.match(s) and s not in ledger.ids]
     if foreign:
         raise GuardError(f"{method.upper()} {path}: {', '.join(foreign)} was not created by this run")
+    # IDs can also travel in the body or the query (POST/DELETE /environments/{id}/resources move
+    # and unlink `resourceIds`); every one of those must be this run's too.
+    for where, src in (("body", body), ("query", params)):
+        ids = src.get("resourceIds") if isinstance(src, dict) else None
+        ids = [ids] if isinstance(ids, str) else ids or []
+        foreign = [i for i in ids if i not in ledger.ids]
+        if foreign:
+            raise GuardError(f"{method.upper()} {path}: {where} resourceIds {', '.join(map(str, foreign))} "
+                             "were not created by this run")
     if isinstance(body, dict):
         if "ownerId" in body and body["ownerId"] != owner:
             raise GuardError(f"{method.upper()} {path}: ownerId {body['ownerId']} is not the conformance owner")
@@ -215,7 +224,7 @@ class Client:
         if method != "get":
             if not self.writes_allowed:
                 raise GuardError(f"{method.upper()} {path}: writes are off (owner check failed or --reads-only)")
-            check_write(method, path, json_body, self.owner, self.ledger)
+            check_write(method, path, json_body, self.owner, self.ledger, params)
         for attempt in range(6):
             resp = self._http.request(method.upper(), path, params=params,
                                       json=json_body if json_body is not None else None)
@@ -281,7 +290,12 @@ class Client:
             resp = self.request("get", path, params=q, record=page == 0)
             if resp.status_code != 200:
                 raise ListError(f"GET {path} page {page + 1} -> {resp.status_code}: {error_message(resp)}")
-            body = resp.json() if resp.content else None
+            if not resp.content:
+                raise ListError(f"GET {path} page {page + 1}: empty response body")
+            try:
+                body = resp.json()
+            except ValueError as exc:
+                raise ListError(f"GET {path} page {page + 1}: invalid JSON") from exc
             if body is None:
                 return items  # a null body is how some lists say "empty" (docs/api-accommodations.md)
             if not isinstance(body, list):

@@ -103,9 +103,11 @@ def trace_patches() -> tuple[dict[str, set[tuple]], list[dict]]:
 
 
 def closure(doc: dict, tmpl: str, method: str) -> set[tuple]:
-    """The operation itself plus every component its definition reaches through $ref."""
+    """The operation itself plus every component its definition reaches through $ref. Only this
+    method and the path's shared parameters are walked: a sibling method's schemas aren't reachable."""
     out = {("op", tmpl, method), ("op", tmpl, "*")}
-    stack = [doc["paths"].get(tmpl, {})]
+    item = doc["paths"].get(tmpl, {})
+    stack = [item.get(method, {}), item.get("parameters", [])]
     seen = set()
     while stack:
         node = stack.pop()
@@ -124,16 +126,19 @@ def closure(doc: dict, tmpl: str, method: str) -> set[tuple]:
     return out
 
 
-def documented_ops() -> dict[str, set[str]]:
+def documented_ops() -> dict[str, set[tuple[str, str]]]:
     """Operations whose row in docs/api-accommodations.md is fixed by **Client code**, as
     `METHOD /path` (parameter names dropped) -> the statuses the quirk shows up on. The patched spec
     still fails on these by design, so they're listed apart from new drift, but only on those
-    statuses: any other failure on the same operation is new. A row fixed by a patch doesn't count.
+    statuses and of that kind: any other failure on the same operation is new. A row fixed by a
+    patch doesn't count. Each entry is (status, kind):
 
-    Which statuses comes from the row's table: the response-body table means success ("2XX"), the
-    status-code table means the code in its API column, and the parameter table means a 400."""
+    - the response-body table: ("2XX", "body"), any schema failure on a success. The rows describe
+      the shape in prose, so a different body failure on the same operation still passes as known.
+    - the status-code table: (code in its API column, "status"), only "status not declared".
+    - the parameter table: ("400", "status"), likewise; a malformed 400 body is still new drift."""
     doc = (ROOT / "docs" / "api-accommodations.md").read_text()
-    out: dict[str, set[str]] = defaultdict(set)
+    out: dict[str, set[tuple[str, str]]] = defaultdict(set)
     header = ""
     for line in doc.splitlines():
         if not line.startswith("|"):
@@ -146,11 +151,11 @@ def documented_ops() -> dict[str, set[str]]:
         if "**Client code**" not in line or set(cells[0]) <= set("-: "):
             continue
         if header.startswith("Operation | Spec | API"):
-            statuses = set(re.findall(r"\b([1-5]\d\d)\b", cells[2]))
+            statuses = {(x, "status") for x in re.findall(r"\b([1-5]\d\d)\b", cells[2])}
         elif header.startswith("Operation | Spec says | API returns"):
-            statuses = {"2XX"}
+            statuses = {("2XX", "body")}
         elif header.startswith("Operation | Problem"):
-            statuses = {"400"}
+            statuses = {("400", "status")}
         else:
             continue
         for m, p in re.findall(r"`(GET|PUT|POST|PATCH|DELETE) (/[^`\s]+)", cells[0]):
@@ -158,8 +163,13 @@ def documented_ops() -> dict[str, set[str]]:
     return dict(out)
 
 
-def is_documented(statuses: set[str], status: int) -> bool:
-    return str(status) in statuses or (200 <= status < 300 and "2XX" in statuses)
+def is_documented(quirks: set[tuple[str, str]], status: int, errors: list[dict]) -> bool:
+    """Whether every one of an exchange's errors is a documented quirk of its operation."""
+    keys = {str(status)} | ({"2XX"} if 200 <= status < 300 else set())
+    kinds = {k for s, k in quirks if s in keys}
+    if "body" in kinds:
+        return True
+    return "status" in kinds and all(e["message"].startswith(f"status {status} not declared") for e in errors)
 
 
 def norm(tmpl: str) -> str:
@@ -333,7 +343,7 @@ def main() -> int:
         up_fail = any(x["upstream"] for x in op["exchanges"])
         pa_fail = any(x["patched"] for x in op["exchanges"])
         quirk = known.get(f"{method} {norm(tmpl)}", set())
-        documented = all(is_documented(quirk, x["status"]) for x in op["exchanges"] if x["patched"])
+        documented = all(is_documented(quirk, x["status"], x["patched"]) for x in op["exchanges"] if x["patched"])
         refused = all(x["status"] == 403 for x in op["exchanges"])
         op["class"] = ("refused by the key" if refused else "documented drift" if pa_fail and documented else "new drift" if pa_fail else "patch still needed" if up_fail
                        else "possibly fixed" if op["patches"] else "conforms")

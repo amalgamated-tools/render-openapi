@@ -16,11 +16,23 @@ import time
 import traceback
 from typing import Any, Callable
 
+from lib import error_message
+
 # Order matters only for readability of the exchange log; each scenario is self-contained.
 ORDER = ["env_groups", "webhooks", "projects", "registry_credentials", "static_site", "key_value", "postgres"]
 
 
+# Every suffix a scenario names a resource with. The sweep matches this run's leftovers by exact
+# name, not by prefix, so run `test` never claims `conformance-test-other-prj` from run `test-other`.
+SUFFIXES = {
+    "evg", "evg-renamed", "kv", "kv-renamed", "pg", "pg-renamed", "prj", "prj-evg", "prj-renamed",
+    "rgc", "rgc-renamed", "srv", "srv-evg", "srv-renamed", "whk",
+}
+
+
 def name(run_id: str, what: str) -> str:
+    if what and what not in SUFFIXES:
+        raise ValueError(f"resource name suffix {what!r} is not in scenarios.SUFFIXES")
     return f"conformance-{run_id}-{what}"
 
 
@@ -50,7 +62,7 @@ def _delete_now(c, path: str) -> None:
     try:
         resp = c.request("delete", path)
         if resp.status_code not in (200, 202, 204, 404):
-            print(f"    cleanup DELETE {path} -> {resp.status_code}: {resp.text[:200]}")
+            print(f"    cleanup DELETE {path} -> {resp.status_code}: {error_message(resp)}")
     except Exception:  # noqa: BLE001
         traceback.print_exc()
 

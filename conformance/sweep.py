@@ -14,12 +14,15 @@ record.py calls sweep() at the end of every run, limited to that run.
    newest first, if it still exists and is proven to belong to the conformance workspace: its
    `ownerId` (or `owner.id`) matches, or, for kinds that carry no owner (webhooks, registry
    credentials), it appears in the list filtered to that workspace. No owner proof, no delete.
-2. Resources in the workspace whose name carries this run's ID (`conformance-<run-id>-`) are
-   deleted too: a create that succeeded just before a crash never reached the ledger. Other
-   `conformance-` resources belong to some other run (perhaps one still going, or the free database
-   scenarios/postgres.py leaves alone), so they're only listed, unless --delete-unledgered is given.
-3. Exits non-zero, listing them, if anything matching remains. A list that can't be read to its end
-   counts as a failure, never as "nothing left".
+   A project's environments are deleted with it only if they're ledgered too; a project holding an
+   environment nobody ledgered is left alone.
+2. Resources in the workspace named exactly as this run names things (`conformance-<run-id>-<suffix>`,
+   suffixes from scenarios.SUFFIXES) are deleted too: a create that succeeded just before a crash
+   never reached the ledger. Other `conformance-` resources belong to some other run (perhaps one
+   still going, or the free database scenarios/postgres.py leaves alone), so they're only listed,
+   unless --delete-unledgered is given.
+3. Exits non-zero if anything it set out to delete is still there, whether ledgered (re-read by ID)
+   or found by name. A list or ownership lookup that fails counts as a failure, never as "gone".
 """
 from __future__ import annotations
 
@@ -32,7 +35,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import NAME_PREFIX, OUT, Client, ListError, make_client, verify_owner  # noqa: E402
+from lib import NAME_PREFIX, OUT, Client, ListError, error_message, make_client, verify_owner  # noqa: E402
+from scenarios import SUFFIXES  # noqa: E402
 
 # (list path, ledger kind). Children before parents: a project's environments go before it.
 KINDS = [
@@ -66,10 +70,13 @@ class Owned:
         return self._listed[list_path]
 
     def check(self, kind: str, id: str, path: str) -> bool:
-        """Whether the resource at `path` still exists and is the conformance workspace's."""
+        """Whether the resource at `path` still exists and is the conformance workspace's. Raises
+        ListError when that can't be told: only a 404 means gone."""
         resp = self.c.request("get", path, record=False)
-        if resp.status_code != 200:
+        if resp.status_code == 404:
             return False
+        if resp.status_code != 200:
+            raise ListError(f"GET {path} -> {resp.status_code}: {error_message(resp)}")
         body = resp.json()
         if not isinstance(body, dict):
             return False
@@ -83,31 +90,48 @@ class Owned:
         return list_path is not None and id in self.listed(list_path)
 
 
-def _leftovers(c: Client, prefix: str) -> list[tuple[str, str, str]]:
-    """Resources listed under the conformance workspace whose name starts with prefix. The list is
-    filtered by ownerId; an item that names a different owner anyway is skipped."""
+def _matches(name: str, prefix: str | None) -> bool:
+    """prefix None: any `conformance-` name. Otherwise exactly prefix + a known scenario suffix."""
+    if prefix is None:
+        return name.startswith(NAME_PREFIX)
+    return name.startswith(prefix) and name[len(prefix):] in SUFFIXES
+
+
+def _leftovers(c: Client, prefix: str | None) -> list[tuple[str, str, str]]:
+    """Resources listed under the conformance workspace whose name _matches. The list is filtered
+    by ownerId; an item that names a different owner anyway is skipped."""
     out = []
     for path, kind in KINDS:
         for item in c.list_all(path, {"ownerId": c.owner}):
-            if isinstance(item, dict) and str(item.get("name", "")).startswith(prefix):
+            if isinstance(item, dict) and _matches(str(item.get("name", "")), prefix):
                 if _owner_of(item) in (None, c.owner):
                     out.append((kind, item["id"], item["name"]))
     return out
 
 
-def _delete_project(c: Client, pid: str) -> None:
-    for env in c.list_all("/environments", {"projectId": [pid]}):
-        if isinstance(env, dict) and env.get("id"):
-            if env["id"] not in c.ledger.ids:
-                c.ledger.add(env["id"], "environment", f"/environments/{env['id']}", env.get("name"))
-            c.request("delete", f"/environments/{env['id']}", record=False)
+def _delete_project(c: Client, pid: str, adopt_envs: bool) -> bool:
+    """Delete the project's environments, then the project. Without adopt_envs only ledgered
+    environments go, and a project with any other environment is kept. Returns whether it deleted."""
+    envs = [e for e in c.list_all("/environments", {"projectId": [pid]}) if isinstance(e, dict) and e.get("id")]
+    strangers = [e for e in envs if e["id"] not in c.ledger.ids]
+    if strangers and not adopt_envs:
+        print(f"  keeping project {pid}: environment(s) {', '.join(e['id'] for e in strangers)} "
+              "weren't created by a conformance run")
+        return False
+    print(f"  deleting project {pid} and its {len(envs)} environment(s)")
+    for env in envs:
+        if env["id"] not in c.ledger.ids:
+            c.ledger.add(env["id"], "environment", f"/environments/{env['id']}", env.get("name"))
+        c.request("delete", f"/environments/{env['id']}", record=False)
     c.request("delete", f"/projects/{pid}", record=False)
+    return True
 
 
-def sweep(c: Client, prefix: str, extra_ledgers: list[Path] = (), delete_unledgered: bool = False) -> int:
-    """Delete ledgered resources, then unledgered ones named with `prefix` (this run's names). With
-    delete_unledgered, every `conformance-` resource counts as unledgered-but-ours. Returns how many
-    matching resources remain, or 1 if a list couldn't be read."""
+def sweep(c: Client, prefix: str | None, extra_ledgers: list[Path] = (), delete_unledgered: bool = False) -> int:
+    """Delete ledgered resources, then unledgered ones named as this run (`prefix`) names them; a
+    prefix of None (the standalone sweep) means no run's names. With delete_unledgered, every
+    `conformance-` resource counts as unledgered-but-ours. Returns how many resources it meant to
+    delete remain, or 1 if a list or lookup failed."""
     try:
         return _sweep(c, prefix, extra_ledgers, delete_unledgered)
     except ListError as e:
@@ -120,36 +144,49 @@ def _sweep(c: Client, prefix: str, extra_ledgers: list[Path], delete_unledgered:
     entries = list(c.ledger.entries)
     for lp in extra_ledgers:
         entries += [json.loads(l) for l in lp.read_text().splitlines() if l.strip()]
-    done = set()
+    # Every ledger entry the run loaded goes into the ledger before any delete, so a project's
+    # environments from an older run's ledger count as ledgered.
+    for e in entries:
+        if e.get("delete") and e["id"] not in c.ledger.ids:
+            c.ledger.add(e["id"], e["kind"], e["delete"], e.get("name"))
+    done, deleted = set(), []
     for e in reversed(entries):
         if not e.get("delete") or e["id"] in done:
             continue
         done.add(e["id"])
         if not owned.check(e["kind"], e["id"], e["delete"]):
             continue
-        if e["id"] not in c.ledger.ids:
-            c.ledger.add(e["id"], e["kind"], e["delete"], e.get("name"))
-        print(f"  deleting {e['kind']} {e['id']} {e.get('name') or ''}")
         if e["kind"] == "project":
-            _delete_project(c, e["id"])
+            # Deleted or not, it's re-read below: a project kept for a stranger environment counts as left.
+            _delete_project(c, e["id"], adopt_envs=False)
         else:
+            print(f"  deleting {e['kind']} {e['id']} {e.get('name') or ''}")
             c.request("delete", e["delete"], record=False)
+        deleted.append(e)
 
-    target = NAME_PREFIX if delete_unledgered else prefix
-    for kind, id, name in _leftovers(c, target):
-        print(f"  deleting leftover {kind} {id} {name}")
-        c.ledger.add(id, kind, f"{LIST_PATH[kind]}/{id}", name)
-        if kind == "project":
-            _delete_project(c, id)
-        else:
-            c.request("delete", c.ledger.entries[-1]["delete"], record=False)
+    target = None if delete_unledgered else prefix
+    if target is not None or delete_unledgered:
+        for kind, id, name in _leftovers(c, target):
+            print(f"  deleting leftover {kind} {id} {name}")
+            c.ledger.add(id, kind, f"{LIST_PATH[kind]}/{id}", name)
+            if kind == "project":
+                _delete_project(c, id, adopt_envs=True)
+            else:
+                c.request("delete", c.ledger.entries[-1]["delete"], record=False)
 
     time.sleep(10)  # datastore deletes are asynchronous; give them a moment to leave the lists
-    left = _leftovers(c, target)
+    # Ledgered deletes are re-read by ID: a DELETE that failed must not pass as "nothing left" just
+    # because the name-based check below isn't looking for that resource.
+    left = [(e["kind"], e["id"], e.get("name") or "") for e in deleted
+            if owned.check(e["kind"], e["id"], e["delete"])]
+    if target is not None or delete_unledgered:
+        seen = {x[1] for x in left}
+        left += [x for x in _leftovers(c, target) if x[1] not in seen]
     for kind, id, name in left:
         print(f"!!! still present: {kind} {id} {name}")
-    if target != NAME_PREFIX:
-        others = [x for x in _leftovers(c, NAME_PREFIX) if not x[2].startswith(target)]
+    if not delete_unledgered:
+        others = [x for x in _leftovers(c, None) if x[1] not in {y[1] for y in left}
+                  and not (target and _matches(x[2], target))]
         for kind, id, name in others:
             print(f"  not this run's, left alone: {kind} {id} {name}")
     if not left:
@@ -167,9 +204,8 @@ def main() -> int:
     verify_owner(c)
     c.writes_allowed = True
     ledgers = [p for p in OUT.glob("*/ledger.jsonl") if p.parent != run_dir]
-    # With no run of its own, only ledgered resources are deleted unless --delete-unledgered: a prefix
-    # no resource name can start with keeps step 2 from matching anything.
-    return 1 if sweep(c, "\0", ledgers, args.delete_unledgered) else 0
+    # With no run of its own, only ledgered resources are deleted unless --delete-unledgered.
+    return 1 if sweep(c, None, ledgers, args.delete_unledgered) else 0
 
 
 if __name__ == "__main__":

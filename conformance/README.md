@@ -72,21 +72,25 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
 2. **Read crawl**: every `GET` in `openapi.json`. It starts with operations that have no path
    parameters, and fills the others from IDs found in earlier responses. It stays within the
    conformance workspace (and any `--read-owner`). `out/<run>/crawl.json` says why any operation
-   wasn't called.
+   wasn't called. An operation whose query needs an ID nobody has harvested yet (a Postgres metric
+   listed before `/postgres`) waits for later operations rather than being skipped.
 3. **Teardown**: runs the queued deletes, the last scenario first, each in the order it was written.
 4. **Sweep**: deletes everything in the ledger that is shown to be in the conformance workspace
    (its owner ID matches, or it's in the list filtered to that workspace), then anything named
-   with this run's ID (`conformance-<run-id>-*`), which catches a create that never reached the
-   ledger. Other `conformance-*` resources, such as another run's or the free database the
-   Postgres scenario leaves alone, are listed, not deleted. It exits non-zero if anything of this
-   run's remains or a list can't be read to its end.
+   exactly as this run names things (`conformance-<run-id>-<suffix>`, suffixes from
+   `scenarios.SUFFIXES`), which catches a create that never reached the ledger. A project goes
+   with its environments only if they're all ledgered. Other `conformance-*` resources, such as
+   another run's or the free database the Postgres scenario leaves alone, are listed, not deleted.
+   It exits non-zero if anything it deleted is still there (ledgered resources are re-read by ID),
+   or a list or ownership lookup fails. `record.py` refuses a run ID that already has a folder, or
+   that ends in a suffix's first word (`-prj`), so two runs never share names.
 
 ### Guards
 
 Every write goes through `lib.check_write`, which refuses:
 
 - an `ownerId` other than the conformance workspace, or a create with no `ownerId`
-- a path, `projectId` or `environmentId` naming an ID this run didn't create (the ledger, `out/<run>/ledger.jsonl`)
+- a path, `projectId`, `environmentId` or `resourceIds` (body or query) naming an ID this run didn't create (the ledger, `out/<run>/ledger.jsonl`)
 - any plan other than `free`, and any new service that isn't a static site or on the free plan
 
 Before the first write, `record.py` checks that the workspace is visible to the key and has
@@ -107,7 +111,7 @@ Each operation lands in one class:
 | Class | Meaning | What to do |
 |---|---|---|
 | New drift | Fails even the patched spec | Write a patch, or add a **Client code** row to `docs/api-accommodations.md` |
-| Documented drift | Fails the patched spec, but only on the statuses a **Client code** row in the doc covers (its API status, `2XX` for a body-shape row, `400` for a parameter row) | Refresh that row's **Live** date |
+| Documented drift | Fails the patched spec, but only as a **Client code** row in the doc describes: any body failure on a success for a body-shape row, and only "status not declared" on the row's status (a status row) or on 400 (a parameter row) | Refresh that row's **Live** date |
 | Patch still needed | Fails upstream, passes patched | Refresh the patch's **Live** date |
 | Possibly fixed | Passes upstream, and a patch touches its schemas | See below |
 | Conforms | Passes both; no patch touches it | Nothing |

@@ -33,8 +33,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import OUT, Client, GuardError, make_client, now_iso, unwrap, verify_owner  # noqa: E402
-from scenarios import ORDER, name, run_teardown  # noqa: E402
+from lib import OUT, Client, GuardError, die, make_client, now_iso, unwrap, verify_owner  # noqa: E402
+from scenarios import ORDER, SUFFIXES, name, run_teardown  # noqa: E402
 import sweep  # noqa: E402
 
 # list operationId -> (binding name, how to get it from an unwrapped list item).
@@ -155,7 +155,8 @@ class Crawl:
         return list(dict.fromkeys(b[name] for b in self.pool if name in b))[: self.samples]
 
     def query_sets(self, op_id: str, tmpl: str, params: list[dict]) -> list[dict] | str:
-        """Query parameter sets to try, or the reason the operation can't be called."""
+        """Query parameter sets to try, or the reason the operation can't be called. A NeedIDs
+        reason may go away once later operations have harvested more IDs."""
         q: dict = {}
         variants: list[dict] = [{}]
         for p in (p for p in params if p["in"] == "query"):
@@ -170,7 +171,7 @@ class Crawl:
             elif n == "projectId" and req:
                 ids = self.ids_of("projectId")
                 if not ids:
-                    return "no project to list environments of"
+                    return NeedIDs("no project to list environments of")
                 variants = [{"projectId": i} for i in ids]
             elif n in ("resource", "service") and tmpl.startswith("/metrics"):
                 if n == "service" and any(x["name"] == "resource" for x in params):
@@ -182,14 +183,14 @@ class Crawl:
                 else:
                     ids = self.ids_of("serviceId")
                 if not ids:
-                    return "no resource of the kind this metric measures"
+                    return NeedIDs("no resource of the kind this metric measures")
                 variants = [{n: i} for i in ids]
             elif n == "resource" and tmpl.startswith("/logs") and not tmpl.startswith("/logs/streams"):
                 # Optional in the spec, but Render answers 400 "must specify at least one resource
                 # in filters" without it (2026-12-13).
                 ids = self.ids_of("serviceId") + self.ids_of("postgresId") + self.ids_of("redisId")
                 if not ids:
-                    return "no service or datastore to read logs of"
+                    return NeedIDs("no service or datastore to read logs of")
                 q[n] = ids[:1]
             elif n == "quantile" and tmpl == "/metrics/http-latency":
                 # Optional in the spec, but Render answers 400 "required parameter [quantile] not
@@ -211,6 +212,7 @@ class Crawl:
         pending = {op["operationId"]: (t, op) for t, op in gets if op["operationId"] not in SKIP}
         for op_id in SKIP:
             self.status[op_id] = "skipped: streaming"
+        waiting: dict[str, str] = {}
         progress = True
         while pending and progress:
             progress = False
@@ -220,9 +222,13 @@ class Crawl:
                 cands = self.candidates(tmpl, path_params) if path_params else [{"_binding": {}}]
                 if not cands:
                     continue
-                del pending[op_id]
-                progress = True
                 qsets = self.query_sets(op_id, tmpl, params)
+                if isinstance(qsets, NeedIDs):
+                    waiting[op_id] = qsets  # retried after other operations harvest more IDs
+                    continue
+                del pending[op_id]
+                waiting.pop(op_id, None)
+                progress = True
                 if isinstance(qsets, str):
                     self.status[op_id] = f"not exercised: {qsets}"
                     continue
@@ -247,7 +253,23 @@ class Crawl:
                 self.status[op_id] = f"called: {codes}"
                 print(f"  {op_id}: {codes}")
         for op_id in pending:
-            self.status[op_id] = "not exercised: no IDs for its path parameters"
+            self.status[op_id] = f"not exercised: {waiting.get(op_id, 'no IDs for its path parameters')}"
+
+
+class NeedIDs(str):
+    """A reason an operation can't be called yet: the IDs it needs haven't been harvested."""
+
+
+# The first word of every scenario name suffix. A run ID ending in one of them would let the sweep
+# confuse runs: run `x` names a project `conformance-x-prj`, which is run `x-prj`'s prefix.
+_SUFFIX_HEADS = {s.split("-")[0] for s in SUFFIXES}
+
+
+def check_run_id(run_id: str) -> None:
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", run_id):
+        die(f"run ID {run_id!r}: use lowercase letters, digits and single dashes")
+    if run_id.rsplit("-", 1)[-1] in _SUFFIX_HEADS:
+        die(f"run ID {run_id!r} can't end in -{run_id.rsplit('-', 1)[-1]}, a resource name suffix")
 
 
 def main() -> int:
@@ -265,7 +287,12 @@ def main() -> int:
         args.reads_only = True
 
     run_id = args.run_id or datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    check_run_id(run_id)
     run_dir = OUT / run_id
+    if run_dir.exists():
+        # A reused ID would share a ledger and resource names with the earlier run, and the sweep
+        # would treat that run's leftovers as this one's.
+        die(f"{run_dir} already exists; pick another --run-id")
     c = make_client(run_dir, reader=args.reader)
     print(f"run {run_id} -> {run_dir}")
 
