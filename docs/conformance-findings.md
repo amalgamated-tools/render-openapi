@@ -41,6 +41,27 @@ its one refusal was `POST /build-sources`, because the conformance key didn't ha
 added, covered build sources: create, update, env vars, secret files, linking an env group and a
 service, and a build. The latest run added the two `--paid` scenarios.
 
+Later single-scenario runs covered sandboxes (`20261213-211920-2874`, which created the kept
+sandbox group, and `20261213-212403-7398`) and workflows (`20261213-214753-d1e6` and
+`20261213-220256-18be`). None had new drift after patching; the workflow run surfaced
+`attempts[].results: null`, now patched.
+
+### Coverage across every run
+
+Of the 275 operations in `openapi.json`, 252 have had at least one `2xx` response in some run.
+The other 23:
+
+- **Never called (17).** Dedicated IPs (create, read, update, delete) and organization audit
+  logs, which the workspace's plan doesn't offer; blueprint update and delete, and member update and
+  remove, which no scenario creates a target for; maintenance update and trigger, which need a
+  scheduled maintenance run; Postgres failover and recovery; deleting the log and metrics streams;
+  and the two streaming endpoints, `GET /logs/subscribe` and `GET /task-runs/events`.
+- **Called, but never succeeded (6).** Reading the workspace's log and metrics streams gets `404`
+  because none is set. Setting them gets `400` because Render tests the connection, and the
+  harness's dummy endpoints can't be reached. `POST /postgres/{id}/export` gets `400` ("database is
+  a free tier database"). `POST /disks/{id}/snapshots/restore` gets `400` because the kept disk has
+  no snapshot yet. It should succeed once Render takes the disk's first daily snapshot.
+
 ## Every difference seen
 
 All of these are also in `api-accommodations.md`, with the patch or client code for each.
