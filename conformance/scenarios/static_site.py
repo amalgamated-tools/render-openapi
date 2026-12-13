@@ -11,7 +11,7 @@ REPO = "https://github.com/render-examples/create-react-app"
 def run(c, run_id):
     created = c.ok("post", "/services", json_body={
         "type": "static_site", "name": name(run_id, "srv"), "ownerId": c.owner,
-        "repo": REPO, "branch": "main", "autoDeploy": "no",
+        "repo": REPO, "branch": "master", "autoDeploy": "no",
         "envVars": [{"key": "CONFORMANCE_A", "value": "a"}],
         "serviceDetails": {"buildCommand": "echo conformance", "publishPath": "public"},
     })

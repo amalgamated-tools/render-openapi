@@ -33,8 +33,9 @@ SECRET_KEYS = {
     "redisCLICommand", "cliCommand",
 }
 
-# Render resource IDs: a short type prefix, a dash, then a long lowercase id.
-ID_RE = re.compile(r"^[a-z]{2,6}-[a-z0-9]{12,}$")
+# Render resource IDs: a short type prefix, a dash, a long lowercase id, and for datastores a
+# one-letter suffix (`dpg-d1abc…-a`). Anything that looks like one must be in the ledger to be written.
+ID_RE = re.compile(r"^[a-z]{2,6}-[a-z0-9]{12,}(-[a-z])?$")
 
 
 def die(msg: str) -> None:

@@ -28,9 +28,13 @@ def run(c, run_id):
         try_step("add resources", lambda: c.ok("post", f"/environments/{eid}/resources", json_body={"resourceIds": [evg]}))
         c.ok("get", f"/environments/{eid}")
         try_step("remove resources", lambda: c.ok("delete", f"/environments/{eid}/resources", params={"resourceIds": [evg]}))
+        delete(c, f"/environments/{eid}")
+        # Deleting a project's last environment: Render answered 500 on 2026-12-13 rather than a 4xx.
+        # Recorded deliberately so the report shows whether that's still so; the project delete
+        # below removes it either way.
+        for env_id in p.get("environmentIds") or []:
+            c.request("delete", f"/environments/{env_id}")
     finally:
         if evg:
             delete(c, f"/env-groups/{evg}")
-        for entry in reversed([x for x in c.ledger.entries if x["kind"] == "environment"]):
-            delete(c, entry["delete"])
         delete(c, f"/projects/{pid}")
