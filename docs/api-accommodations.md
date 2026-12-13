@@ -171,6 +171,7 @@ successes, `201` for a new deploy and `202` when there's nothing to build, so ha
 | `GET /metrics/active-connections` | Takes no `service` parameter. It's a datastore metric. | 2026-08 | Spec is right |
 | `GET /logs` | `startTime` more than 30 days ago gets `400` | 2026-12-12 | Not in the spec; clamp the window |
 | `GET /logs`, `GET /logs/values` | `resource` is optional in the spec, but a request with only `ownerId` gets `400 must specify at least one resource in filters` | 2026-12-13 | **Client code**: always send at least one `resource` |
+| `GET /metrics/http-latency` | `quantile` is optional in the spec, but a request without it gets `400 required parameter [quantile] not present` | 2026-12-13 | **Client code**: always send a `quantile` |
 
 ## G. Unions without a discriminator
 

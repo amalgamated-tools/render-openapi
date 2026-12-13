@@ -58,6 +58,8 @@ Useful flags for `record.py`:
 
 After a killed or crashed run, `uv run conformance/sweep.py` deletes what's left.
 
+Findings from the first runs are written up in [`docs/conformance-findings.md`](../docs/conformance-findings.md).
+
 ## What it does
 
 1. **Write scenarios** (`scenarios/`): env groups, webhooks, projects and environments, registry
