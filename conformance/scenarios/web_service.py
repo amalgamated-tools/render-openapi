@@ -25,33 +25,33 @@ def run(c, run_id):
     svc = created.get("service", created)
     sid = svc["id"]
     c.ledger.add(sid, "service", f"/services/{sid}", svc.get("name"))
-    try:
-        first = created.get("deployId")
-        if first:
-            wait_for(c, f"/services/{sid}/deploys/{first}", "status", DONE, timeout=900)
-        try_step("rename", lambda: c.ok("patch", f"/services/{sid}", json_body={"name": name(run_id, "web-renamed")}))
+    # Queued first: teardown runs deletes in the order they were queued, and Render refuses (409) to
+    # delete a build source while a service is still connected to it.
+    delete(c, f"/services/{sid}")
+    first = created.get("deployId")
+    if first:
+        wait_for(c, f"/services/{sid}/deploys/{first}", "status", DONE, timeout=900)
+    try_step("rename", lambda: c.ok("patch", f"/services/{sid}", json_body={"name": name(run_id, "web-renamed")}))
 
-        second = try_step("deploy", lambda: c.ok("post", f"/services/{sid}/deploys", json_body={"clearCache": "do_not_clear"}))
-        if isinstance(second, dict) and second.get("id"):
-            c.ledger.add(second["id"], "deploy")
-            wait_for(c, f"/services/{sid}/deploys/{second['id']}", "status", DONE, timeout=900)
-        if first:
-            c.ledger.add(first, "deploy")
-            rb = try_step("rollback", lambda: c.ok("post", f"/services/{sid}/rollback", json_body={"deployId": first}))
-            if isinstance(rb, dict) and rb.get("id"):
-                c.ledger.add(rb["id"], "deploy")
-                wait_for(c, f"/services/{sid}/deploys/{rb['id']}", "status", DONE, timeout=900)
+    second = try_step("deploy", lambda: c.ok("post", f"/services/{sid}/deploys", json_body={"clearCache": "do_not_clear"}))
+    if isinstance(second, dict) and second.get("id"):
+        c.ledger.add(second["id"], "deploy")
+        wait_for(c, f"/services/{sid}/deploys/{second['id']}", "status", DONE, timeout=900)
+    if first:
+        c.ledger.add(first, "deploy")
+        rb = try_step("rollback", lambda: c.ok("post", f"/services/{sid}/rollback", json_body={"deployId": first}))
+        if isinstance(rb, dict) and rb.get("id"):
+            c.ledger.add(rb["id"], "deploy")
+            wait_for(c, f"/services/{sid}/deploys/{rb['id']}", "status", DONE, timeout=900)
 
-        try_step("restart", lambda: c.ok("post", f"/services/{sid}/restart"))
-        c.request("post", f"/services/{sid}/cache/purge")
-        # A free instance can't scale; the refusal is a finding.
-        c.request("post", f"/services/{sid}/scale", json_body={"numInstances": 1})
-        c.request("get", f"/services/{sid}/instances")
-        c.request("get", f"/services/{sid}/events")
+    try_step("restart", lambda: c.ok("post", f"/services/{sid}/restart"))
+    c.request("post", f"/services/{sid}/cache/purge")
+    # A free instance can't scale; the refusal is a finding.
+    c.request("post", f"/services/{sid}/scale", json_body={"numInstances": 1})
+    c.request("get", f"/services/{sid}/instances")
+    c.request("get", f"/services/{sid}/events")
 
-        _build_source(c, run_id, sid)
-    finally:
-        delete(c, f"/services/{sid}")
+    _build_source(c, run_id, sid)
 
 
 def _build_source(c, run_id, sid):
@@ -65,7 +65,7 @@ def _build_source(c, run_id, sid):
         return
     bs = created.json()
     bid = bs["id"]
-    # Queued before the service's delete (teardown runs in order), so the service is unlinked first.
+    # Queued after the service's delete, so teardown deletes the service (and its link) first.
     c.ledger.add(bid, "build-source", f"/build-sources/{bid}", bs.get("name"))
     delete(c, f"/build-sources/{bid}")
     base = f"/build-sources/{bid}"

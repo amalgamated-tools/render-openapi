@@ -34,8 +34,11 @@ patched spec (`openapi.json`), and replayed through the official Python SDK's ge
 
 Earlier write runs that day called 133 and then 145 operations. The latest added the `workspace`
 and `web_service` scenarios and extended the static site, Key Value and Postgres ones. Its one
-refusal is `POST /build-sources`: the conformance key doesn't have the `buildsources.read_write`
-scope (see [Not covered](#not-covered)).
+refusal is `POST /build-sources`: the conformance key didn't have the `buildsources.read_write`
+scope yet. The dashboard only offers that scope to workspaces with the `artifact_reuse` feature
+flag. A later run of just the `web_service` scenario (`20261213-191007-6462`), with the scope added,
+covered build sources: create, update, env vars, secret files, linking an env group and a service,
+and a build.
 
 ## Every difference seen
 
@@ -78,6 +81,8 @@ Python SDK decodes both "successfully" into an empty result, so the caller silen
 | `PUT /services/{id}/secret-files/{name}` | `201` | `200` | Throwaway workspace |
 | `POST /services/{id}/cache/purge` | `202` | `200`, empty body | Throwaway workspace |
 | `POST /postgres/{id}/credentials` | `202` | `201`, body `{}` | Throwaway workspace |
+| `PUT /build-sources/{id}/secret-files/{name}` | `201` | `200` | Throwaway workspace |
+| `DELETE /build-sources/{id}` while a service is connected | not declared | `409` | Throwaway workspace |
 | `DELETE /environments/{id}` on a project's last environment | a 4xx, or success | `500 internal server error` | Throwaway workspace, both runs |
 
 Deleting the project right after the `500` succeeded and took the environment with it. A refusal
@@ -178,9 +183,6 @@ except the headers and route bodies, which need client code.
   streaming, and anything that needs a resource the scenarios don't create: workflows and sandboxes
   were only read, in the long-lived workspace. Free plans refused `scale`, the web service's
   `cache/purge` and the Postgres `export`.
-- Build sources. Creating one needs a key with the `buildsources.read_write` scope. The API enforces
-  that scope on scoped keys, but the dashboard only offers the Build Sources category to workspaces
-  with the `ArtifactReuse` feature flag, so the conformance key can't get it.
 - Workspace log and metrics streams. Render tests the endpoint before saving one, so the scenario's
   placeholder endpoints are refused with a `400`. Covering them needs a real log sink.
 - Legacy data: the throwaway workspace has none, so "possibly fixed" can't become "fixed" from

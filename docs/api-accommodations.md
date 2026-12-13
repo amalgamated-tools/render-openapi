@@ -151,6 +151,8 @@ error handling the spec documents for that operation.
 |---|---|---|---|---|
 | `GET /disks/{diskId}/snapshots` | `201` (on a GET) | `200` | 2026-11 | `disk-quirks.py` |
 | `PUT /services/{id}/secret-files/{name}` | `201` | `200` | 2026-12-13: still `200` | **Client code**: accept any 2xx |
+| `PUT /build-sources/{id}/secret-files/{name}` | `201` | `200`, like the service endpoint | 2026-12-13 | **Client code**: accept any 2xx |
+| `DELETE /build-sources/{id}` while a service is connected | not documented (`204`, `400`, `401`, `403`, `404`, `429`, `500`) | `409` "cannot delete build source while 1 service(s) are still connected; disconnect them first" | 2026-12-13 | **Client code**: delete or disconnect the services first, or handle a `409` |
 | `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | 2026-12-13: still `200` | **Client code**: accept any 2xx |
 | `POST /services/{id}/cache/purge` | `202` | `200`, empty body | 2026-12-13 | **Client code**: accept any 2xx |
 | `POST /postgres/{id}/credentials` | `202` | `201`, body `{}` | 2026-12-13 | **Client code**: accept any 2xx, and list the credentials to read the new user |

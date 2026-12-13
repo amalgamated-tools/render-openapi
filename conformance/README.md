@@ -167,6 +167,7 @@ schema, so a schema failure here means its types are wrong, not that it crashes.
   or that needs a resource the harness won't create (workflows, sandboxes, Blueprint syncs). They
   appear under "Not exercised".
 - Build sources, unless the key has the `buildsources.read_write` scope. Without it the scenario's
-  `POST /build-sources` is refused with a `403` and the rest of that part is skipped.
+  `POST /build-sources` is refused with a `403` and the rest of that part is skipped. The dashboard
+  only offers the scope to workspaces with the `artifact_reuse` feature flag.
 - Workspace log and metrics streams. Render tests the endpoint before saving, so the placeholder
   endpoints are refused with a `400`.
