@@ -110,7 +110,11 @@ def trace_patches() -> tuple[dict[str, set[tuple]], list[dict]]:
 def path_item(doc: dict, tmpl: str) -> dict:
     """The path item for tmpl, following local $refs to wherever it's declared."""
     item = doc["paths"].get(tmpl, {})
+    seen: set[str] = set()
     while isinstance(item, dict) and isinstance(item.get("$ref"), str) and item["$ref"].startswith("#/"):
+        if item["$ref"] in seen:
+            raise ValueError(f"{tmpl}: $ref cycle through {item['$ref']}")
+        seen.add(item["$ref"])
         node: Any = doc
         for part in item["$ref"][2:].split("/"):
             node = node.get(part.replace("~1", "/").replace("~0", "~"), {}) if isinstance(node, dict) else {}
@@ -277,7 +281,11 @@ class Judge:
         # A path item may be a $ref to one declared elsewhere; responses are pointed at where it lives.
         item_ptr = f"#/paths/{esc(tmpl)}"
         item = self.doc["paths"].get(tmpl, {})
+        seen: set[str] = set()
         while isinstance(item, dict) and "$ref" in item:
+            if item["$ref"] in seen:
+                raise ValueError(f"{tmpl}: $ref cycle through {item['$ref']}")
+            seen.add(item["$ref"])
             item_ptr = item["$ref"]
             item = self.doc_resolve(item_ptr, follow=False)
         op = item.get(method) if isinstance(item, dict) else None

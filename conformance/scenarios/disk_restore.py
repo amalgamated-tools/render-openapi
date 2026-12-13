@@ -18,7 +18,7 @@ To remove the kept service for good, delete `conformance-kept` in the dashboard.
 
 from __future__ import annotations
 
-from lib import KEPT_NAME
+from lib import KEPT_NAME, ListError
 
 from . import DEPLOY_DONE, settle_deploys, try_step, wait_for
 
@@ -29,8 +29,14 @@ MOUNT = "/var/conformance"
 def _find(c) -> dict | None:
     """The kept service, or None if the workspace provably has none. A failed or malformed list
     raises (ListError) rather than read as "none", which would create a second paid service."""
-    found = [s for s in c.list_all("/services", {"name": KEPT_NAME, "ownerId": c.owner})
-             if isinstance(s, dict) and s.get("name") == KEPT_NAME]
+    listed = c.list_all("/services", {"name": KEPT_NAME, "ownerId": c.owner})
+    # Every entry must be readable before any is ruled out: one without a name could be the kept
+    # service, and missing it would create a second one.
+    for s in listed:
+        if not (isinstance(s, dict) and isinstance(s.get("id"), str) and s["id"]
+                and isinstance(s.get("name"), str) and isinstance(s.get("ownerId"), str)):
+            raise ListError(f"GET /services: an entry without an id, name or ownerId: {s!r:.200}")
+    found = [s for s in listed if s["name"] == KEPT_NAME]
     if len(found) > 1:
         raise RuntimeError(f"{len(found)} services named {KEPT_NAME}; delete the extras by hand")
     if not found:
@@ -45,8 +51,10 @@ def _find(c) -> dict | None:
 
 
 def _disk(c, sid: str) -> dict:
-    disks = [d for d in c.list_all("/disks", {"serviceId": sid, "ownerId": c.owner})
-             if isinstance(d, dict) and d.get("serviceId") == sid]
+    listed = c.list_all("/disks", {"serviceId": sid, "ownerId": c.owner})
+    if any(not isinstance(d, dict) or not isinstance(d.get("serviceId"), str) for d in listed):
+        raise ListError("GET /disks: an entry without a serviceId")
+    disks = [d for d in listed if d["serviceId"] == sid]
     if len(disks) != 1:
         raise RuntimeError(f"kept service {sid} has {len(disks)} disks, not 1; delete it by hand and "
                            "rerun to recreate it")
@@ -70,7 +78,12 @@ def _suspend(c, sid: str) -> None:
     """Suspend and confirm it took: the kept service is outside the ledger and the sweep, so if it
     is left running nothing else will stop it."""
     base = f"/services/{sid}"
-    if (c.ok("get", base) or {}).get("suspended") != "suspended":
+    try:
+        already = (c.ok("get", base) or {}).get("suspended") == "suspended"
+    except Exception as e:  # noqa: BLE001 - not knowing its state is a reason to suspend, not to skip it
+        print(f"    couldn't read kept service {sid} ({e}); suspending anyway")
+        already = False
+    if not already:
         c.ok("post", f"{base}/suspend")
         body = wait_for(c, base, "suspended", {"suspended"}, timeout=180, every=10)
         if (body or {}).get("suspended") != "suspended":
@@ -105,12 +118,13 @@ def run(c, run_id):  # noqa: ARG001 - the kept service has a fixed name, not a p
         return
     sid = svc["id"]
     base = f"/services/{sid}"
-    c.kept.add(sid)
+    # Check the disk before the service is allowed any write: a service whose disk isn't the kept one
+    # gets nothing, not even the suspend below.
+    disk = _disk(c, sid)
+    did = disk["id"]
+    path = f"/disks/{did}"
+    c.kept.update((sid, did))
     try:
-        disk = _disk(c, sid)
-        did = disk["id"]
-        c.kept.add(did)
-        path = f"/disks/{did}"
         listed = _snapshots(c, did)
         if not listed:
             print(f"    kept disk {did} (created {disk.get('createdAt')}) has no snapshots yet; "

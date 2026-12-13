@@ -87,9 +87,9 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    resume it, restore its newest snapshot, check it comes back live and suspend it again; until a
    snapshot exists they only list snapshots. Teardown and the sweep never delete it, and the guard
    allows only suspend, resume and snapshot restore on it. Every run ends by confirming it's
-   suspended, and fails if it can't. A run stops without writing if a list fails, or if the service
-   or disk named `conformance-kept` isn't the nginx service and `/var/conformance` disk this scenario
-   creates. To remove it, delete `conformance-kept` in the dashboard.
+   suspended, and fails if it can't. A run stops without writing if the service or disk list fails,
+   or if the service or disk named `conformance-kept` isn't the nginx service and `/var/conformance`
+   disk this scenario creates. To remove it, delete `conformance-kept` in the dashboard.
 2. **Read crawl**: every `GET` in `openapi.json`. It starts with operations that have no path
    parameters, and fills the others from IDs found in earlier responses. It stays within the
    conformance workspace (and any `--read-owner`). `out/<run>/crawl.json` says why any operation

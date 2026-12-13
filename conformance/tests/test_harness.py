@@ -773,10 +773,14 @@ class KeptRender:
         self.snaps = snaps or []
         self.suspend_works = suspend_works
         self.override: dict[tuple[str, str], tuple[int, object]] = {}
+        self.fail_times: dict[tuple[str, str], int] = {}  # answer 500 this many times, then normally
         self.writes: list[tuple[str, str]] = []
 
     def handle(self, req: httpx.Request) -> httpx.Response:
         path = req.url.path.removeprefix("/v1")
+        if self.fail_times.get((req.method, path), 0) > 0:
+            self.fail_times[(req.method, path)] -= 1
+            return httpx.Response(500, json={"message": "flaky"})
         if (req.method, path) in self.override:
             status, body = self.override[(req.method, path)]
             return httpx.Response(status, json=body)
@@ -824,7 +828,12 @@ def kept_client(tmp_path, monkeypatch):
     return make
 
 
-@pytest.mark.parametrize("status,body", [(503, {"message": "down"}), (200, None), (200, {"not": "a list"})])
+@pytest.mark.parametrize("status,body", [
+    (503, {"message": "down"}), (200, None), (200, {"not": "a list"}),
+    (200, [{"cursor": "c", "service": {"id": "srv-aaaaaaaaaaaaaaaa"}}]),  # no name
+    (200, [{"cursor": "c", "service": {"name": "conformance-kept", "ownerId": OWN}}]),  # no id
+    (200, ["srv-aaaaaaaaaaaaaaaa"]),
+])
 def test_kept_service_list_failure_does_not_create_another(kept_client, status, body):
     fake = KeptRender()
     fake.override[("GET", "/services")] = (status, body)
@@ -842,11 +851,28 @@ def test_same_name_service_that_isnt_the_kept_one_gets_no_writes(kept_client, ov
 
 
 def test_kept_disk_must_be_the_one_the_scenario_creates(kept_client):
-    fake = KeptRender(kept_service())
+    fake = KeptRender(kept_service(suspended="not_suspended"))
     fake.disk["mountPath"] = "/var/data"
     with pytest.raises(RuntimeError, match="isn't the one"):
         disk_restore.run(kept_client(fake), RUN)
-    assert ("POST", f"/disks/{KEPT_DSK}/snapshots/restore") not in fake.writes
+    assert fake.writes == []  # not even a suspend
+
+
+@pytest.mark.parametrize("status,body", [(500, {"message": "boom"}), (200, [{"cursor": "c", "disk": {"id": "x"}}])])
+def test_failed_disk_list_gets_no_writes(kept_client, status, body):
+    fake = KeptRender(kept_service(suspended="not_suspended"))
+    fake.override[("GET", "/disks")] = (status, body)
+    with pytest.raises(lib.ListError):
+        disk_restore.run(kept_client(fake), RUN)
+    assert fake.writes == []
+
+
+def test_suspend_is_attempted_when_the_status_read_fails(kept_client):
+    fake = KeptRender(kept_service(suspended="not_suspended"))
+    fake.fail_times[("GET", f"/services/{KEPT_SRV}")] = 6  # every retry of the first read
+    disk_restore.run(kept_client(fake), RUN)
+    assert ("POST", f"/services/{KEPT_SRV}/suspend") in fake.writes
+    assert fake.svc["suspended"] == "suspended"
 
 
 def test_running_kept_service_with_no_snapshots_is_suspended(kept_client):
@@ -964,3 +990,46 @@ def test_every_page_of_a_list_is_recorded(tmp_path):
     c._exchanges.close()
     lines = (tmp_path / "exchanges.jsonl").read_text().splitlines()
     assert len(lines) == 2
+
+
+@pytest.mark.parametrize("path", [f"/services/{SRV}?x=1", "/services/srv-ffffffffffffffff?x=1",
+                                  f"/environments/{ENV_MINE}/resources?resourceIds={ENV_FOREIGN}",
+                                  f"/services/{SRV}#x", "/services/%73rv-ffffffffffffffff",
+                                  f"/services/{SRV}/../srv-ffffffffffffffff", f"/services/./{SRV}"])
+def test_write_path_with_query_or_encoding_never_reaches_the_wire(tmp_path, path):
+    fake = FakeRender({})
+    sent = []
+    fake.handle = lambda req: sent.append(str(req.url)) or httpx.Response(204)
+    c = client(tmp_path, fake, [(SRV, "service", f"/services/{SRV}"), (ENV_MINE, "environment", None)])
+    with pytest.raises(lib.GuardError):
+        c.request("delete", path)
+    assert sent == []
+
+
+@pytest.mark.parametrize("items", [{"a": {"$ref": "#/x-items/a"}},
+                                   {"a": {"$ref": "#/x-items/b"}, "b": {"$ref": "#/x-items/a"}}])
+def test_path_item_ref_cycle_is_an_error_not_a_hang(tmp_path, items):
+    doc = {"openapi": "3.0.3", "info": {"title": "t", "version": "1"},
+           "paths": {"/a": {"$ref": "#/x-items/a"}}, "x-items": items}
+    with pytest.raises(ValueError, match="cycle"):
+        check.path_item(doc, "/a")
+    with pytest.raises(ValueError, match="cycle"):
+        check.Judge(doc).judge({"template": "/a", "method": "get", "status": 200, "bodyKind": "json",
+                                "body": {}, "contentType": "application/json"})
+    p = tmp_path / "spec.json"
+    p.write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="cycle"):
+        lib.Spec(p)
+
+
+@pytest.mark.parametrize("status,body", [(503, {"message": "down"}),
+                                         (200, [{"cursor": "c", "postgres": {"id": "dpg-aaaaaaaaaaaaaaaa"}}])])
+def test_postgres_preflight_failure_does_not_create(tmp_path, status, body):
+    from scenarios import postgres
+    fake = FakeRender({})
+    fake.override[("GET", "/postgres")] = (status, body)
+    c = client(tmp_path, fake)
+    with pytest.raises(lib.ListError):
+        postgres.run(c, RUN)
+    assert not [e for e in (tmp_path / "exchanges.jsonl").read_text().splitlines()
+                if json.loads(e)["method"] != "get"]

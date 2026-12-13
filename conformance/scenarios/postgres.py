@@ -4,7 +4,7 @@ renames it, and tries every action a free database may allow: an export, a datab
 suspend and resume. Which of those a free plan refuses is itself recorded. Then it deletes it."""
 import re
 
-from lib import unwrap
+from lib import ListError
 
 from . import delete, name, try_step, wait_for
 
@@ -13,8 +13,12 @@ LIVE = {"available"}
 
 
 def run(c, run_id):
-    existing = [unwrap(x) for x in (c.request("get", "/postgres", params={"ownerId": c.owner}).json() or [])]
-    free = [p for p in existing if isinstance(p, dict) and p.get("plan") == "free"]
+    # A workspace may have one free database, so a failed or malformed list must stop the run, not
+    # read as "none" (list_all raises ListError for a failed page).
+    existing = c.list_all("/postgres", {"ownerId": c.owner})
+    if any(not isinstance(p, dict) or not p.get("id") or not isinstance(p.get("plan"), str) for p in existing):
+        raise ListError("GET /postgres: an entry without an id or plan")
+    free = [p for p in existing if p["plan"] == "free"]
     if free:
         print(f"    a free database already exists ({free[0]['id']}); reading it without create/delete")
         for suffix in READS:

@@ -101,7 +101,11 @@ class Spec:
         self._matchers.sort(key=lambda m: m[1].count("{"))
 
     def deref(self, obj: dict) -> dict:
+        seen: set[str] = set()
         while isinstance(obj, dict) and "$ref" in obj:
+            if obj["$ref"] in seen:
+                raise ValueError(f"$ref cycle through {obj['$ref']}")
+            seen.add(obj["$ref"])
             node: Any = self.doc
             for part in obj["$ref"].lstrip("#/").split("/"):
                 node = node[part.replace("~1", "/").replace("~0", "~")]
@@ -230,7 +234,15 @@ def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, p
     """Refuse any write that could touch something other than this run's own resources, or that
     could cost more than a free plan (or, with `paid`, the `starter` plan within the limits above).
     `kept` resources (KEPT_NAME) may only get the writes in KEPT_WRITES."""
+    # The guard reads IDs from the path's segments and from params. A query or fragment written into
+    # the path, a percent-encoded segment or a dot segment would reach Render without being read
+    # the same way, so the path must be plain segments only.
+    if any(ch in path for ch in "?#%"):
+        raise GuardError(f"{method.upper()} {path}: pass query parameters through params; "
+                         "a write path may not contain '?', '#' or '%'")
     segs = [s for s in path.split("/") if s]
+    if any(s in (".", "..") for s in segs):
+        raise GuardError(f"{method.upper()} {path}: a write path may not contain '.' or '..' segments")
     owner_path = path.startswith(OWNER_PATHS) and segs[-1] == owner
     kept_segs = [s for s in segs if s in kept and s not in ledger.ids]
     if kept_segs:
