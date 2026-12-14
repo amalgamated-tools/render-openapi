@@ -171,6 +171,11 @@ def test_sse_frames_are_parsed(tmp_path):
     assert PATCHED.judge(r) == []
 
 
+def test_sse_blocks_without_data_are_not_events(tmp_path):
+    c = sse_client(tmp_path, ["retry: 3000\n\n", "event: ping\nid: 7\n\n", "data: {}\n\n", "retry: 1"])
+    assert c.stream_events("/task-runs/events", {"taskRunIds": ["trn-1"]})[1] == [{"event": None, "id": None, "data": {}}]
+
+
 def test_sse_stream_that_goes_quiet_is_not_closed(tmp_path):
     c = sse_client(tmp_path, ["data: {}\n\n"], close=False)
     assert c.stream_events("/task-runs/events", {"taskRunIds": ["trn-1"]})[1:] == ([{"event": None, "id": None, "data": {}}], False)

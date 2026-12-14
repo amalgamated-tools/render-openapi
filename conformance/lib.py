@@ -623,13 +623,15 @@ class Client:
             try:
                 for line in resp.iter_lines():
                     if line == "":
-                        if frame:
+                        # As in the SSE standard, a block with no data (a bare `retry:`, say) is
+                        # not an event. Render sent one such block in the first live run.
+                        if "data" in frame:
                             events.append(_sse_event(frame))
                         frame = {}
                     elif not line.startswith(":"):
                         k, _, v = line.partition(":")
                         frame.setdefault(k, []).append(v[1:] if v.startswith(" ") else v)
-                if frame:
+                if "data" in frame:
                     events.append(_sse_event(frame))
                 closed = True
             except httpx.ReadTimeout:
