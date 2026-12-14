@@ -547,6 +547,10 @@ def _sse_event(frame: dict[str, list[str]]) -> dict:
 NULL_WHEN_EMPTY = frozenset({"/workflows", "/workflowversions", "/tasks"})
 
 
+# The most of an error body that Client.stream_events reads and records.
+SSE_ERROR_BODY_LIMIT = 64 * 1024
+
+
 @dataclass
 class Client:
     api_key: str
@@ -623,17 +627,31 @@ class Client:
         """GET a server-sent event stream and read it until the server closes it or `timeout`
         seconds pass, whether or not it keeps sending (keep-alives would otherwise hold it open).
         The deadline is checked on every chunk received, so a read that's in progress can overrun
-        it by at most one read timeout (`timeout` again). Returns the status, the events ({event,
-        id, data}, with `data` parsed when it's JSON) and whether the server closed the stream. One
-        exchange is recorded, holding the events."""
+        it by at most one read timeout (`timeout` again). A close that comes after the deadline
+        doesn't count as closed. Returns the status, the events ({event, id, data}, with `data`
+        parsed when it's JSON) and whether the server closed the stream. One exchange is recorded,
+        holding the events, or for a status other than 200 the error body, read under the same
+        deadline and cut off at SSE_ERROR_BODY_LIMIT bytes."""
         _api_path("get", path)
         closed = False
         events: list[dict] = []
         with self._http.stream("GET", path, params=params, headers={"Accept": "text/event-stream"},
                                timeout=httpx.Timeout(30, read=timeout)) as resp:
+            deadline = time.monotonic() + timeout
             if resp.status_code != 200:
-                resp.read()
-                self._record("get", path, params, None, resp)
+                # Not resp.read(): an error body that keeps trickling in would never let it return.
+                body = b""
+                try:
+                    for chunk in resp.iter_bytes():
+                        body += chunk
+                        if len(body) >= SSE_ERROR_BODY_LIMIT or time.monotonic() > deadline:
+                            break
+                except httpx.ReadTimeout:
+                    pass
+                # A cut-off JSON body won't parse, so it's recorded as text of that many bytes.
+                self._record("get", path, params, None, httpx.Response(
+                    resp.status_code, content=body[:SSE_ERROR_BODY_LIMIT],
+                    headers={"content-type": resp.headers.get("content-type", "")}))
                 return resp.status_code, [], True
             frame: dict[str, list[str]] = {}
 
@@ -649,7 +667,6 @@ class Client:
                     k, _, v = line.partition(":")
                     frame.setdefault(k, []).append(v[1:] if v.startswith(" ") else v)
 
-            deadline = time.monotonic() + timeout
             buf = ""
             try:
                 # Split lines here rather than with iter_lines, so the deadline is checked per
@@ -668,7 +685,7 @@ class Client:
                         take(buf[:-1])
                     # Anything else left, and a frame with no blank line after it, was cut off by
                     # the close and is never dispatched, as in the SSE standard.
-                    closed = True
+                    closed = time.monotonic() <= deadline
             except httpx.ReadTimeout:
                 pass
             self._write_exchange("get", path, params, None, resp.status_code, resp.headers.get("content-type"),

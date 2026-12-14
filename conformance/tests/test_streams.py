@@ -261,3 +261,45 @@ def test_sse_stream_that_goes_quiet_is_not_closed(tmp_path):
     c = sse_client(tmp_path, ["data: {}\n\n"], close=False)
     assert c.stream_events("/task-runs/events", {"taskRunIds": ["trn-1"]})[1:] == ([{"event": None, "id": None, "data": {}}], False)
     assert len(rows(c)) == 1
+
+
+def test_sse_refused_stream_records_its_error_body(tmp_path):
+    c = sse_client(tmp_path, ['{"id": "not_found", "message": "no such task run"}'], status=404)
+    assert c.stream_events("/task-runs/events", {"taskRunIds": ["trn-1"]}) == (404, [], True)
+    [r] = rows(c)
+    assert (r["status"], r["bodyKind"], r["body"]) == (404, "json", {"id": "not_found", "message": "no such task run"})
+
+
+def test_sse_error_body_that_keeps_coming_does_not_hold_the_stream_open(tmp_path):
+    def handle(req):
+        def body():
+            while True:
+                yield b"x"
+        return httpx.Response(500, headers={"content-type": "application/json"}, content=body())
+    c = client(tmp_path, FakeRender({}))
+    c._http = httpx.Client(base_url=lib.DEFAULT_BASE_URL, transport=httpx.MockTransport(handle))
+    assert c.stream_events("/task-runs/events", {"taskRunIds": ["trn-1"]}, timeout=0.2) == (500, [], True)
+    [r] = rows(c)
+    assert (r["status"], r["bodyKind"]) == (500, "text")
+
+
+def test_sse_error_body_is_cut_off_at_the_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(lib, "SSE_ERROR_BODY_LIMIT", 10)
+    c = sse_client(tmp_path, ['{"message": "', "y" * 50, '"}'], status=500)
+    assert c.stream_events("/task-runs/events", {"taskRunIds": ["trn-1"]}) == (500, [], True)
+    [r] = rows(c)
+    assert r["body"] == "<10 bytes of text/event-stream, not kept>"
+
+
+def test_sse_close_after_the_deadline_is_not_closed(tmp_path, monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(lib.time, "monotonic", lambda: now[0])
+    def handle(req):
+        def body():
+            yield b"data: {}\n\n"
+            now[0] = 100.0  # the close arrives after the 60 s deadline, with no chunk in between
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=body())
+    c = client(tmp_path, FakeRender({}))
+    c._http = httpx.Client(base_url=lib.DEFAULT_BASE_URL, transport=httpx.MockTransport(handle))
+    assert c.stream_events("/task-runs/events", {"taskRunIds": ["trn-1"]})[1:] == (
+        [{"event": None, "id": None, "data": {}}], False)
