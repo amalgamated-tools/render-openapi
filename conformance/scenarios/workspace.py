@@ -66,10 +66,7 @@ def _notifications(c, o):
 
 def _log_stream(c, o):
     path = f"/logs/streams/owner/{o}"
-    resp = c.request("get", path)
-    current = resp.json() if resp.status_code == 200 else None
-    if isinstance(current, dict) and current.get("endpoint"):
-        print("    an owner log stream is already set; not writing one")
+    if not _unset(c, path, "an owner log stream"):
         return
     endpoint = os.environ.get("RENDER_CONFORMANCE_LOG_ENDPOINT") or None
     body = {"endpoint": endpoint, "preview": "drop"} if endpoint else \
@@ -86,15 +83,13 @@ def _log_stream(c, o):
 
 def _metrics_stream(c, o):
     path = f"/metrics-stream/{o}"
-    resp = c.request("get", path)
-    current = resp.json() if resp.status_code == 200 else None
-    if isinstance(current, dict) and current.get("url"):
-        print("    a metrics stream is already set; not writing one")
+    if not _unset(c, path, "a metrics stream"):
         return
     url = os.environ.get("RENDER_CONFORMANCE_METRICS_URL") or None
     # The spec makes the token optional, but Render refuses to create a stream without one
     # ("token is required when creating a metric stream"), so a receiver that ignores it gets a dummy.
-    token = os.environ.get("RENDER_CONFORMANCE_METRICS_TOKEN") or "conformance"
+    # A configured token only ever goes with the configured URL, never with the placeholder.
+    token = (os.environ.get("RENDER_CONFORMANCE_METRICS_TOKEN") if url else None) or "conformance"
     body = {"provider": "CUSTOM", "url": url or PLACEHOLDER_METRICS_URL, "token": token}
     if c.request("put", path, json_body=body).status_code < 300:
         try:
@@ -103,13 +98,31 @@ def _metrics_stream(c, o):
             _delete_stream(c, path, "metrics stream")
 
 
+def _unset(c, path, what):
+    """Whether Render says no stream is set. Only a 404 counts: any 200 is an existing stream, even
+    one with an empty endpoint, and any other answer leaves it unknown, so the scenario fails rather
+    than risk overwriting one."""
+    status = c.request("get", path).status_code
+    if status == 200:
+        print(f"    {what} is already set; not writing one")
+        return False
+    if status != 404:
+        raise RuntimeError(f"couldn't tell whether {what} is set: GET {path} -> {status}")
+    return True
+
+
 def _delete_stream(c, path, what):
     """Delete now, so the stream isn't left sending the rest of the run's data; check it's gone. If
-    the delete fails, try again at teardown and fail the scenario."""
-    resp = c.request("delete", path)
+    the delete fails or the stream is still there, try again at teardown and fail the scenario."""
+    try:
+        resp = c.request("delete", path)
+    except Exception:
+        later(c, lambda: c.request("delete", path))
+        raise
     if resp.status_code >= 300:
         later(c, lambda: c.request("delete", path))
         raise RuntimeError(f"couldn't delete the {what}: DELETE {path} -> {resp.status_code}")
     gone = c.request("get", path).status_code
     if gone != 404:
+        later(c, lambda: c.request("delete", path))
         raise RuntimeError(f"the {what} is still there after DELETE: GET {path} -> {gone}")
