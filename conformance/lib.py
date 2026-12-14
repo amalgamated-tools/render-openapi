@@ -872,7 +872,8 @@ def check_member(client: Client) -> None:
         die(f"RENDER_CONFORMANCE_MEMBER={client.member!r} is not a user ID (usr-...)")
     me = client.request("get", "/users")
     me_id = me.json().get("id") if me.status_code == 200 and isinstance(me.json(), dict) else None
-    if not me_id:
+    # Anything but a well-formed user ID can't be compared, so it can't show the member is someone else.
+    if not isinstance(me_id, str) or not me_id.startswith("usr-") or not ID_RE.fullmatch(me_id):
         die(f"couldn't read this key's own user (GET /users -> {me.status_code}) to check RENDER_CONFORMANCE_MEMBER")
     if me_id == client.member:
         die(f"RENDER_CONFORMANCE_MEMBER={client.member} is this key's own user; use a separate account")

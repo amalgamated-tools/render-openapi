@@ -43,6 +43,11 @@ def run(c, run_id):  # noqa: ARG001 - the member is chosen in .env, not named pe
         if resp.status_code >= 300:
             print(f"    !! couldn't put member {c.member} back to {before}: {resp.status_code}")
             raise RuntimeError(f"member {c.member} is left as {other}; set it back to {before} in the dashboard")
+        # A 2xx isn't enough: the restored role becomes the next run's baseline, so check it took.
+        restored = next((m for m in _members(c) if m.get("userId") == c.member), {})
+        if restored.get("role") != before:
+            raise RuntimeError(f"after putting member {c.member} back to {before}, the member list shows "
+                               f"{restored.get('role')!r}; set it back to {before} in the dashboard")
     print(f"    member {c.member}: {before} -> {other} -> {before}")
 
     if c.remove_member:

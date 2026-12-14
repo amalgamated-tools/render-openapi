@@ -21,16 +21,18 @@ PATH = f"/owners/{OWN}/members/{OTHER}"
 class MembersRender:
     """The workspace's members. `fail_patch_to` makes a PATCH to that role answer 500."""
 
-    def __init__(self, role="WORKSPACE_CONTRIBUTOR", fail_patch_to=None, fail_restore=False):
+    def __init__(self, role="WORKSPACE_CONTRIBUTOR", fail_patch_to=None, fail_restore=False,
+                 ignore_restore=False, me=ME):
         self.members = {ME: "ADMIN", OTHER: role, THIRD: "DEVELOPER"}
-        self.fail_patch_to, self.fail_restore = fail_patch_to, fail_restore
+        self.fail_patch_to, self.fail_restore, self.ignore_restore, self.me = \
+            fail_patch_to, fail_restore, ignore_restore, me
         self.writes: list[tuple[str, str, object]] = []
 
     def handle(self, req: httpx.Request) -> httpx.Response:
         m, path = req.method, req.url.path.removeprefix("/v1")
         body = json.loads(req.content) if req.content else None
         if m == "GET" and path == "/users":
-            return httpx.Response(200, json={"id": ME, "email": "me@example.com", "name": "Me"})
+            return httpx.Response(200, json={"id": self.me, "email": "me@example.com", "name": "Me"})
         if m == "GET" and path == f"/owners/{OWN}/members":
             return httpx.Response(200, json=[
                 {"userId": u, "role": r, "email": f"{u}@example.com", "name": "", "status": "active",
@@ -43,7 +45,8 @@ class MembersRender:
             restoring = self.writes[:-1] and any(w[0] == "PATCH" for w in self.writes[:-1])
             if body["role"] == self.fail_patch_to or (self.fail_restore and restoring):
                 return httpx.Response(500, json={"message": "boom"})
-            self.members[uid] = body["role"]
+            if not (self.ignore_restore and restoring):
+                self.members[uid] = body["role"]
             return httpx.Response(200, json={"userId": uid, "role": body["role"], "email": "x@example.com",
                                              "name": "", "status": "active", "mfaEnabled": False})
         if m == "DELETE":
@@ -90,6 +93,14 @@ def test_a_failed_restore_fails_the_scenario(mclient, capsys):
     with pytest.raises(RuntimeError, match="set it back to WORKSPACE_CONTRIBUTOR"):
         members.run(mclient(fake), RUN)
     assert "couldn't put member" in capsys.readouterr().out
+
+
+def test_a_restore_that_answers_200_but_doesnt_take_fails_before_removing(mclient):
+    fake = MembersRender(ignore_restore=True)
+    with pytest.raises(RuntimeError, match="member list shows 'WORKSPACE_VIEWER'"):
+        members.run(mclient(fake, remove=True), RUN)
+    assert [w[0] for w in fake.writes] == ["PATCH", "PATCH"]
+    assert OTHER in fake.members
 
 
 def test_no_removal_without_the_flag(mclient):
@@ -171,5 +182,24 @@ def test_check_member_refuses_a_non_user_id(mclient):
         lib.check_member(mclient(MembersRender(), member="tea-aaaaaaaaaaaaaaaa"))
 
 
+@pytest.mark.parametrize("me", [None, "", 123, "unknown", "tea-aaaaaaaaaaaaaaaa", "usr-x"])
+def test_check_member_stops_when_the_keys_own_user_is_unclear(mclient, me):
+    with pytest.raises(SystemExit):
+        lib.check_member(mclient(MembersRender(me=me), member=OTHER))
+
+
 def test_check_member_allows_another_user(mclient):
     lib.check_member(mclient(MembersRender(), member=OTHER))
+
+
+@pytest.mark.parametrize("flags", [["--reader"], ["--reads-only"], ["--reader", "--reads-only"]])
+def test_remove_member_is_refused_in_a_read_only_run(tmp_path, monkeypatch, flags):
+    import sys
+
+    import record
+    monkeypatch.setattr(record, "OUT", tmp_path / "out")
+    monkeypatch.setattr(record, "make_client", lambda *a, **k: pytest.fail("got past the flag check"))
+    monkeypatch.setattr(sys, "argv", ["record.py", "--run-id", RUN, "--remove-member", *flags])
+    with pytest.raises(SystemExit):
+        record.main()
+    assert not (tmp_path / "out").exists()

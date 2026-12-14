@@ -323,7 +323,7 @@ def main() -> int:
                     help="let the members scenario remove RENDER_CONFORMANCE_MEMBER from the workspace; "
                          "it can only come back by a new invite from the dashboard")
     args = ap.parse_args()
-    if args.remove_member and args.reads_only:
+    if args.remove_member and (args.reads_only or args.reader):
         die("--remove-member is a write; it can't be used with --reads-only or --reader")
     if args.reader:
         args.reads_only = True
