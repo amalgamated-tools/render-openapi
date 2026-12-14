@@ -186,6 +186,7 @@ successes, `201` for a new deploy and `202` when there's nothing to build, so ha
 | `GET /logs` | `startTime` more than 30 days ago gets `400` | 2026-12-12 | Not in the spec; clamp the window |
 | `GET /logs`, `GET /logs/values` | `resource` is optional in the spec, but a request with only `ownerId` gets `400 must specify at least one resource in filters` | 2026-12-13 | **Client code**: always send at least one `resource` |
 | `GET /metrics/http-latency` | `quantile` is optional in the spec, but a request without it gets `400 required parameter [quantile] not present`. With one, the `200` body matches the spec | 2026-12-13 | **Client code**: always send a `quantile` |
+| `PUT /metrics-stream/{ownerId}` | `token` is optional in the spec, but creating a stream without one gets `400 token is required when creating a metric stream` | 2026-12-14 | **Client code**: always send a `token` when creating |
 
 ## G. Unions without a discriminator
 
@@ -234,3 +235,9 @@ field (`type`) is on the parent object, so the spec can't express this as it's s
 - **A workspace without a log or metrics stream** answers `404` on `GET /logs/streams/owner/{ownerId}`
   and `GET /metrics-stream/{ownerId}`. The spec allows this, but it means "none set", not an error.
   (2026-12)
+- **`PUT /logs/streams/owner/{ownerId}` replaces the stream; it doesn't merge.** Only `preview` is
+  required, but a `PUT` with just `preview` clears the endpoint (the response and a later read both
+  have `endpoint: ""`). Send `endpoint` (and `token`, if the stream has one) with every update.
+  (2026-12-14)
+- **Render tests a log or metrics stream's endpoint before saving it**, and answers `400` if it
+  can't connect. (2026-12-14)
