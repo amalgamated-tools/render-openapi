@@ -136,8 +136,19 @@ def test_a_non_string_message_is_kept_for_the_checker(tmp_path, message):
     c, _ = ws_client(tmp_path, FakeSocket([entry(message)]))
     c.subscribe("/logs/subscribe", {"ownerId": OWN})
     [r] = rows(c)
-    assert r["body"]["message"] == message
+    assert type(r["body"]["message"]) is type(message) and r["body"]["message"] in (None, 7, {})
     assert PATCHED.judge(r) != []
+
+
+@pytest.mark.parametrize("frame", [{"id": "log-2", "message": {"text": "secret=hunter2"}},
+                                   {"id": "log-2", "message": ["secret=hunter2"]},
+                                   ["secret=hunter2"]])
+def test_structured_log_text_is_emptied(tmp_path, frame):
+    c, _ = ws_client(tmp_path, FakeSocket([json.dumps(frame)]))
+    c.subscribe("/logs/subscribe", {"ownerId": OWN})
+    [r] = rows(c)
+    assert "hunter2" not in (c.run_dir / "exchanges.jsonl").read_text()
+    assert type(r["body"]) is type(frame)
 
 
 def test_log_entries_are_judged_against_the_101_schema(tmp_path):
@@ -218,6 +229,32 @@ def test_sse_keep_alives_do_not_hold_the_stream_open_past_the_timeout(tmp_path):
     status, events, closed = c.stream_events("/task-runs/events", {"taskRunIds": ["trn-1"]}, timeout=0.2)
     assert (status, events, closed) == (200, [{"event": None, "id": None, "data": {}}], False)
     assert len(rows(c)) == 1
+
+
+def test_sse_text_without_line_breaks_does_not_hold_the_stream_open(tmp_path):
+    def handle(req):
+        def body():
+            yield b"data: {}\n\n"
+            while True:
+                yield b"x"
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=body())
+    c = client(tmp_path, FakeRender({}))
+    c._http = httpx.Client(base_url=lib.DEFAULT_BASE_URL, transport=httpx.MockTransport(handle))
+    status, events, closed = c.stream_events("/task-runs/events", {"taskRunIds": ["trn-1"]}, timeout=0.2)
+    assert (status, events, closed) == (200, [{"event": None, "id": None, "data": {}}], False)
+    assert len(rows(c)) == 1
+
+
+@pytest.mark.parametrize("sep", ["\n", "\r\n", "\r"])
+def test_sse_line_endings_split_across_chunks(tmp_path, sep):
+    text = f"event: a{sep}data: {{\"x\": 1}}{sep}{sep}data: two{sep}{sep}"
+    def handle(req):
+        return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                              content=iter([text[i:i + 1].encode() for i in range(len(text))]))
+    c = client(tmp_path, FakeRender({}))
+    c._http = httpx.Client(base_url=lib.DEFAULT_BASE_URL, transport=httpx.MockTransport(handle))
+    assert c.stream_events("/task-runs/events", {"taskRunIds": ["trn-1"]})[1:] == (
+        [{"event": "a", "id": None, "data": {"x": 1}}, {"event": None, "id": None, "data": "two"}], True)
 
 
 def test_sse_stream_that_goes_quiet_is_not_closed(tmp_path):

@@ -68,11 +68,18 @@ def redact_logs(body: Any) -> Any:
 
 def redact_log_frame(body: Any) -> Any:
     """One message received on the log stream, whatever its shape: a string is replaced, as is an
-    entry's string `message`. A `message` of another type is kept for the checker to report."""
+    entry's string `message`. A `message` of another type keeps its type, for the checker to
+    report, but an object or array is emptied, since it may hold the line's text."""
     if isinstance(body, str):
         return "<log line, not kept>"
-    if isinstance(body, dict) and isinstance(body.get("message"), str):
-        return dict(body, message="<log line, not kept>")
+    if isinstance(body, list):
+        return []
+    if isinstance(body, dict) and "message" in body:
+        m = body["message"]
+        if isinstance(m, str):
+            return dict(body, message="<log line, not kept>")
+        if isinstance(m, (dict, list)):
+            return dict(body, message=type(m)())
     return body
 
 
@@ -614,9 +621,11 @@ class Client:
 
     def stream_events(self, path: str, params: dict | None = None, timeout: float = 60) -> tuple[int, list[dict], bool]:
         """GET a server-sent event stream and read it until the server closes it or `timeout`
-        seconds pass, whether or not it keeps sending (keep-alives would otherwise hold it open). Returns the status, the events ({event, id, data}, with
-        `data` parsed when it's JSON) and whether the server closed the stream. One exchange is
-        recorded, holding the events."""
+        seconds pass, whether or not it keeps sending (keep-alives would otherwise hold it open).
+        The deadline is checked on every chunk received, so a read that's in progress can overrun
+        it by at most one read timeout (`timeout` again). Returns the status, the events ({event,
+        id, data}, with `data` parsed when it's JSON) and whether the server closed the stream. One
+        exchange is recorded, holding the events."""
         _api_path("get", path)
         closed = False
         events: list[dict] = []
@@ -627,23 +636,38 @@ class Client:
                 self._record("get", path, params, None, resp)
                 return resp.status_code, [], True
             frame: dict[str, list[str]] = {}
+
+            def take(line: str) -> None:
+                nonlocal frame
+                if line == "":
+                    # As in the SSE standard, a block with no data (a bare `retry:`, say) is not
+                    # an event. Render sent one such block in the first live run.
+                    if "data" in frame:
+                        events.append(_sse_event(frame))
+                    frame = {}
+                elif not line.startswith(":"):
+                    k, _, v = line.partition(":")
+                    frame.setdefault(k, []).append(v[1:] if v.startswith(" ") else v)
+
             deadline = time.monotonic() + timeout
+            buf = ""
             try:
-                for line in resp.iter_lines():
+                # Split lines here rather than with iter_lines, so the deadline is checked per
+                # chunk: a server sending text with no line break would otherwise never yield.
+                for chunk in resp.iter_text():
                     if time.monotonic() > deadline:
                         break
-                    if line == "":
-                        # As in the SSE standard, a block with no data (a bare `retry:`, say) is
-                        # not an event. Render sent one such block in the first live run.
-                        if "data" in frame:
-                            events.append(_sse_event(frame))
-                        frame = {}
-                    elif not line.startswith(":"):
-                        k, _, v = line.partition(":")
-                        frame.setdefault(k, []).append(v[1:] if v.startswith(" ") else v)
+                    text = buf + chunk
+                    cut = len(text) - 1 if text.endswith("\r") else len(text)  # \r may begin a \r\n
+                    *lines, buf = re.split(r"\r\n|\r|\n", text[:cut])
+                    buf += text[cut:]
+                    for line in lines:
+                        take(line)
                 else:
-                    # A frame cut off by the close, with no blank line after it, is never
-                    # dispatched, as in the SSE standard.
+                    if buf.endswith("\r"):  # a held-back \r that no \n followed ends its line
+                        take(buf[:-1])
+                    # Anything else left, and a frame with no blank line after it, was cut off by
+                    # the close and is never dispatched, as in the SSE standard.
                     closed = True
             except httpx.ReadTimeout:
                 pass
