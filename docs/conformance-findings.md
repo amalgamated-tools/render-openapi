@@ -58,20 +58,26 @@ the spec's log entry schema. A paid run of just `workflows` (`20261213-222758-wf
 with one `task.completed` event per run, carrying its final status (`completed` and `canceled`),
 and then closed, as `docs/api-accommodations.md` describes. Neither run had new drift.
 
+A paid run of just `disk_restore` (`20261214-051255-dr17805`) covered
+`POST /disks/{id}/snapshots/restore`. The kept disk, created on 2026-12-13 and suspended since,
+had one snapshot from 2026-12-14 00:09 UTC, so Render snapshotted it while its service was
+suspended. The restore answered `200` with the disk, recorded a `disk_snapshot_restored` event and
+brought up a new instance, and the service was suspended again. The run had no new drift. The
+listed `snapshotKey` is encrypted afresh on every read, so the same snapshot has a different key
+each time it's listed.
+
 ### Coverage across every run
 
-Of the 275 operations in `openapi.json`, 261 have had at least one successful response in some
-run: a `2xx`, or for `GET /logs/subscribe` the WebSocket's `101`. The other 14:
+Of the 275 operations in `openapi.json`, 262 have had at least one successful response in some
+run: a `2xx`, or for `GET /logs/subscribe` the WebSocket's `101`. The other 13:
 
 - **Never called (8).** Member update and remove, which no scenario creates a target for; maintenance update and trigger, which need a
   scheduled maintenance run; Postgres failover and recovery;
   and deleting the log and metrics streams.
-- **Called, but never succeeded (6).** Reading the workspace's log and metrics streams gets `404`
+- **Called, but never succeeded (5).** Reading the workspace's log and metrics streams gets `404`
   because none is set. Setting them gets `400` because Render tests the connection, and the
   harness's dummy endpoints can't be reached. `POST /postgres/{id}/export` gets `400` ("database is
-  a free tier database"). `POST /disks/{id}/snapshots/restore` was called once, by an early version
-  of the `disk_restore` scenario with a made-up key ("failed to decode snapshot key"). The scenario
-  now skips the restore until the kept disk has a real snapshot, which Render takes daily.
+  a free tier database").
 
 ## Every difference seen
 
@@ -228,8 +234,6 @@ except the headers and route bodies, which need client code.
 
 ## Not covered
 
-- Restoring a real snapshot. Render snapshots disks daily, so a disk that lives a few minutes has
-  none; the scenario's restore uses a made-up key and gets `400 failed to decode snapshot key`.
 - Paid Postgres and Key Value, and anything that needs a resource the scenarios
   don't create: workflows and sandboxes were only read, in the long-lived workspace. Free plans
   refused `scale`, the web service's `cache/purge` and the Postgres `export`.
