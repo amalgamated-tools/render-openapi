@@ -71,7 +71,8 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    validation), a free static site (env vars, secret files, headers, routes, custom domains,
    deploys, suspend/resume, env group linking, cache purge), a free Node web service (deploys,
    rollback, restart, and a build source built from the same repo), free Key Value (including the
-   `/redis` aliases) and free Postgres (database users, restart, suspend/resume). Each one creates
+   `/redis` aliases), free Postgres (database users, restart, suspend/resume) and a draft
+   Blueprint (create, read, rename, list syncs, disconnect). Each one creates
    `conformance-<run-id>-…` resources, reads them back and updates them. Its deletes are queued,
    not run, so the crawl sees the resources.
 
@@ -112,6 +113,13 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    only at that commit (`lib.WORKFLOW_COMMIT`), and runs only of this run's workflow. Versions and
    runs need `--paid` too; cancels and the delete don't. To change the workflow's code, push to that
    repo and update the commit.
+
+   The Blueprint comes from `amalgamated-tools/render-conformance-blueprint` (`lib.BLUEPRINT_REPO`).
+   Its first sync is planned but never approved, so nothing in that repo's `render.yaml` deploys
+   and the run costs nothing. The guard allows one Blueprint per run, only from that repo on
+   `main`, with auto-sync off and `existingResources: create_new`, and refuses approving a sync or
+   starting one. Creating a Blueprint isn't in the spec, so the checker skips that exchange. Render
+   lists only approved Blueprints, so the crawl never reaches the draft; the scenario reads it.
 
    `--paid` also runs `dedicated_ips`. It creates one dedicated IP set in Oregon, waits for it to
    be `RUNNING` with IPs, renames it and lists it, and deletes it at teardown. A set bills $100 a
@@ -220,7 +228,7 @@ schema, so a schema failure here means its types are wrong, not that it crashes.
 - A scheduled GitHub Action. It would need the scoped key and the owner ID as secrets. Add it once
   a few manual runs show cleanup is reliable.
 - Write operations with no scenario: those that need a resource the harness won't create
-  (Blueprint syncs), paid Postgres (failover, point-in-time recovery), and
+  (starting or approving a Blueprint sync, which deploys), paid Postgres (failover, point-in-time recovery), and
   paid operations when `--paid` isn't given. They appear under "Not exercised".
 - Build sources, unless the key has the `buildsources.read_write` scope. Without it the scenario's
   `POST /build-sources` is refused with a `403` and the rest of that part is skipped. The dashboard

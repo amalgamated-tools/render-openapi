@@ -246,6 +246,15 @@ DEDICATED_IP_FIELDS = {"post": frozenset({"name", "description", "ownerId", "reg
                        "patch": frozenset({"name", "description"})}
 MAX_DEDICATED_IPS = 1
 
+# A Blueprint is created as a draft whose first sync waits for approval; approving it deploys
+# whatever the repo's render.yaml names. So a run may create one draft from this repo only, with
+# auto-sync off and as a new Blueprint (`adopt` would take over the workspace's existing resources,
+# kept ones included), and may never approve or start a sync.
+BLUEPRINT_REPO = "https://github.com/amalgamated-tools/render-conformance-blueprint"
+BLUEPRINT_FIELDS = {"post": frozenset({"name", "ownerId", "source", "autoSync", "existingResources"}),
+                    "patch": frozenset({"name", "autoSync"})}
+MAX_BLUEPRINTS = 1
+
 # Runs are started by naming a task or flow as `<workflow slug>/<name>`, not by ID.
 RUN_STARTS = {"task-runs": "task", "flow-runs": "flow"}
 
@@ -327,6 +336,11 @@ def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, p
         slug = target.split("/", 1)[0] if isinstance(target, str) and "/" in target else None
         if slug not in ledger.slugs:
             raise GuardError(f"POST {path}: {field_} {target!r} is not in a workflow this run created")
+    if method == "post" and len(segs) == 3 and segs[0] == "blueprints" and segs[2] in ("approve", "syncs"):
+        raise GuardError(f"POST {path}: a Blueprint sync is never approved or started; it would deploy")
+    if method == "post" and segs == ["blueprints"]:
+        if sum(e["kind"] == "blueprint" for e in ledger.entries) >= MAX_BLUEPRINTS:
+            raise GuardError(f"POST {path}: this run already made {MAX_BLUEPRINTS} Blueprint(s)")
     if method == "post" and segs == ["dedicated-ips"]:
         if sum(e["kind"] == "dedicated-ip" for e in ledger.entries) >= MAX_DEDICATED_IPS:
             raise GuardError(f"POST {path}: this run already made {MAX_DEDICATED_IPS} dedicated IP set(s)")
@@ -365,6 +379,8 @@ def _check_cost(method: str, path: str, segs: list[str], body: dict, paid: bool)
         extra = set(body) - DEDICATED_IP_FIELDS[method]
         if extra:
             raise GuardError(f"{where}: field(s) {', '.join(sorted(extra))} not allowed on a dedicated IP set")
+    if segs[0] == "blueprints" and (method, len(segs)) in (("post", 1), ("patch", 2)):
+        _check_blueprint(where, method, body)
     if method == "post" and segs == ["workflowversions"] and not paid:
         raise GuardError(f"{where}: a workflow version is a billed build; pass --paid")
     if method == "post" and segs == ["workflowversions"] and body.get("commit") != WORKFLOW_COMMIT:
@@ -427,6 +443,23 @@ def _check_workflow(where: str, method: str, body: dict, paid: bool) -> None:
                 or bc["buildCommand"] not in WORKFLOW_BUILD_COMMANDS):
             raise GuardError(f"{where}: buildConfig must be {WORKFLOW_BUILD} with a buildCommand from "
                              f"WORKFLOW_BUILD_COMMANDS, not {bc!r:.200}")
+
+
+def _check_blueprint(where: str, method: str, body: dict) -> None:
+    """A Blueprint: only BLUEPRINT_FIELDS, auto-sync explicitly off, and a create from BLUEPRINT_REPO
+    as a new Blueprint. An update may rename it and may give autoSync, but only as false."""
+    extra = set(body) - BLUEPRINT_FIELDS[method]
+    if extra:
+        raise GuardError(f"{where}: {', '.join(sorted(extra))} not allowed on a Blueprint")
+    if (method == "post" or "autoSync" in body) and body.get("autoSync") is not False:
+        raise GuardError(f"{where}: autoSync must be false, not {body.get('autoSync')!r}")
+    if method == "post":
+        src = body.get("source")
+        if not isinstance(src, dict) or set(src) - {"repo", "branch"} or src.get("repo") != BLUEPRINT_REPO \
+                or src.get("branch", "main") != "main":
+            raise GuardError(f"{where}: source must be {{'repo': {BLUEPRINT_REPO!r}}} on main, not {src!r:.200}")
+        if body.get("existingResources", "create_new") != "create_new":
+            raise GuardError(f"{where}: existingResources must be 'create_new', not {body['existingResources']!r}")
 
 
 def _check_sandbox(where: str, body: dict, paid: bool) -> None:
