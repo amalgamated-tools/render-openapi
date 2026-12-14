@@ -4,10 +4,21 @@ found:
 
 - notification settings are changed and then restored to the values read first;
 - the owner log stream and the metrics stream are only written when none is set. Their tokens are
-  never returned, so an existing one couldn't be restored, and it's left alone.
+  never returned, so an existing one couldn't be restored, and it's left alone. Render tests the
+  connection before saving one, so they go to receivers named in RENDER_CONFORMANCE_LOG_ENDPOINT
+  (syslog over TLS, host:port) and RENDER_CONFORMANCE_METRICS_URL (OpenTelemetry over HTTPS, with
+  RENDER_CONFORMANCE_METRICS_TOKEN as its token, or a dummy one, since Render requires one). Without
+  those, placeholder endpoints are sent and Render refuses them. A stream that is saved sends the
+  whole workspace's logs or metrics, so it's deleted before the scenario ends, not at teardown.
 
 Blueprint validation only checks a file; it creates nothing."""
+import os
+
 from . import later, try_step
+
+# Nothing listens on these, so Render refuses them; they're used when no receiver is configured.
+PLACEHOLDER_LOG_ENDPOINT = "logs.example.com:6514"
+PLACEHOLDER_METRICS_URL = "https://metrics.example.com/conformance"
 
 # A minimal Blueprint: one free static site. Validation checks it; nothing is created.
 BLUEPRINT = b"""services:
@@ -60,12 +71,17 @@ def _log_stream(c, o):
     if isinstance(current, dict) and current.get("endpoint"):
         print("    an owner log stream is already set; not writing one")
         return
-    # example.com never accepts the connection; nothing is sent anywhere real.
-    if c.request("put", path, json_body={"endpoint": "logs.example.com:6514", "token": "conformance",
-                                         "preview": "drop"}).status_code < 300:
-        later(c, lambda: c.request("delete", path))
-        c.request("get", path)
-        try_step("update log stream", lambda: c.ok("put", path, json_body={"preview": "send"}))
+    endpoint = os.environ.get("RENDER_CONFORMANCE_LOG_ENDPOINT") or None
+    body = {"endpoint": endpoint, "preview": "drop"} if endpoint else \
+        {"endpoint": PLACEHOLDER_LOG_ENDPOINT, "token": "conformance", "preview": "drop"}
+    if c.request("put", path, json_body=body).status_code < 300:
+        try:
+            c.request("get", path)
+            try_step("update log stream", lambda: c.ok("put", path, json_body={"preview": "send"}))
+            # The update's response has an empty endpoint; read whether the stream kept it.
+            c.request("get", path)
+        finally:
+            _delete_stream(c, path, "log stream")
 
 
 def _metrics_stream(c, o):
@@ -75,7 +91,25 @@ def _metrics_stream(c, o):
     if isinstance(current, dict) and current.get("url"):
         print("    a metrics stream is already set; not writing one")
         return
-    if c.request("put", path, json_body={"provider": "CUSTOM", "url": "https://metrics.example.com/conformance",
-                                         "token": "conformance"}).status_code < 300:
+    url = os.environ.get("RENDER_CONFORMANCE_METRICS_URL") or None
+    # The spec makes the token optional, but Render refuses to create a stream without one
+    # ("token is required when creating a metric stream"), so a receiver that ignores it gets a dummy.
+    token = os.environ.get("RENDER_CONFORMANCE_METRICS_TOKEN") or "conformance"
+    body = {"provider": "CUSTOM", "url": url or PLACEHOLDER_METRICS_URL, "token": token}
+    if c.request("put", path, json_body=body).status_code < 300:
+        try:
+            c.request("get", path)
+        finally:
+            _delete_stream(c, path, "metrics stream")
+
+
+def _delete_stream(c, path, what):
+    """Delete now, so the stream isn't left sending the rest of the run's data; check it's gone. If
+    the delete fails, try again at teardown and fail the scenario."""
+    resp = c.request("delete", path)
+    if resp.status_code >= 300:
         later(c, lambda: c.request("delete", path))
-        c.request("get", path)
+        raise RuntimeError(f"couldn't delete the {what}: DELETE {path} -> {resp.status_code}")
+    gone = c.request("get", path).status_code
+    if gone != 404:
+        raise RuntimeError(f"the {what} is still there after DELETE: GET {path} -> {gone}")

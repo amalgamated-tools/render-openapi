@@ -75,18 +75,22 @@ Both updates answered `200` with the member, and the run had no new drift. A sec
 list. The API can't invite a member, so the account has to be invited again from the dashboard
 before `members` runs again.
 
+Runs of just `workspace` (`20261214-191140-ws8406`, `20261214-191214-ws2099`) covered the
+workspace log and metrics streams, sent to receivers that Render can reach instead of placeholder
+endpoints. Each stream was set, read, and deleted before the scenario ended, and a read afterwards
+got `404`. The runs had no new drift. They showed two things the spec doesn't say: Render refuses to
+create a metrics stream without a `token`, which the spec makes optional, and updating the log
+stream with only `preview` clears its endpoint.
+
 ### Coverage across every run
 
-Of the 275 operations in `openapi.json`, 264 have had at least one successful response in some
-run: a `2xx`, or for `GET /logs/subscribe` the WebSocket's `101`. The other 11:
+Of the 275 operations in `openapi.json`, 270 have had at least one successful response in some
+run: a `2xx`, or for `GET /logs/subscribe` the WebSocket's `101`. The other 5:
 
-- **Never called (6).** Maintenance update and trigger, which need a
-  scheduled maintenance run; Postgres failover and recovery;
-  and deleting the log and metrics streams.
-- **Called, but never succeeded (5).** Reading the workspace's log and metrics streams gets `404`
-  because none is set. Setting them gets `400` because Render tests the connection, and the
-  harness's dummy endpoints can't be reached. `POST /postgres/{id}/export` gets `400` ("database is
-  a free tier database").
+- **Never called (4).** Maintenance update and trigger, which need a scheduled maintenance run;
+  Postgres failover and recovery.
+- **Called, but never succeeded (1).** `POST /postgres/{id}/export` gets `400` ("database is a free
+  tier database").
 
 ## Every difference seen
 
@@ -145,6 +149,7 @@ file (`{name, content}`), so only the status code is still wrong.
 |---|---|---|
 | `GET /logs`, `GET /logs/values` | `resource` optional | `400 must specify at least one resource in filters` without one |
 | `GET /metrics/http-latency` | `quantile` optional | `400 required parameter [quantile] not present` without one |
+| `PUT /metrics-stream/{ownerId}` | `token` optional | `400 token is required when creating a metric stream` without one |
 
 With `quantile`, `GET /metrics/http-latency` returned `200` and the body matched the spec.
 
@@ -158,6 +163,10 @@ status as unexpected rather than as a permissions error. `GET /services/{id}/env
 
 Both workspaces answered `404` on `GET /logs/streams/owner/{ownerId}` and
 `GET /metrics-stream/{ownerId}`. The spec allows this. It means no stream is set up.
+
+`PUT /logs/streams/owner/{ownerId}` replaces the stream rather than updating it: a body with only
+`preview` answered `200` with `endpoint: ""`, and a read afterwards still had the endpoint empty.
+The spec requires only `preview` and calls the operation an update.
 
 ## Confirmed working
 
@@ -246,8 +255,6 @@ except the headers and route bodies, which need client code.
 - Paid Postgres and Key Value, and anything that needs a resource the scenarios
   don't create: workflows and sandboxes were only read, in the long-lived workspace. Free plans
   refused `scale`, the web service's `cache/purge` and the Postgres `export`.
-- Workspace log and metrics streams. Render tests the endpoint before saving one, so the scenario's
-  placeholder endpoints are refused with a `400`. Covering them needs a real log sink.
 - Legacy data: the throwaway workspace has none, so "possibly fixed" can't become "fixed" from
   these runs.
 - Retries after more than one consecutive `429`. The run saw three single `429`s, each cleared

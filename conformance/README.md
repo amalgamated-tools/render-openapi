@@ -25,11 +25,19 @@ Setup, once:
    RENDER_READ_API_KEY=rnd_…         # optional: a read-only key for a long-lived workspace
    RENDER_READ_OWNER=tea-…           # optional: that workspace
    RENDER_CONFORMANCE_MEMBER=usr-…   # optional: a second account invited to the conformance workspace
+   RENDER_CONFORMANCE_LOG_ENDPOINT=host:port      # optional: a syslog-over-TLS receiver
+   RENDER_CONFORMANCE_METRICS_URL=https://…       # optional: an OpenTelemetry metrics receiver
+   RENDER_CONFORMANCE_METRICS_TOKEN=…             # optional: its token (default: a dummy one)
    ```
 
    The API can't invite anyone, so the `members` scenario needs a member invited by hand: a
    separate Render account, never your own (the run stops if it's the key's own user). Without
    `RENDER_CONFORMANCE_MEMBER` the scenario is skipped.
+
+   Render tests a workspace log or metrics stream's endpoint before saving it. Give it receivers it
+   can reach on the public internet to cover those operations; without them, placeholder endpoints
+   are sent and refused with a `400`. While a stream is set, the whole workspace's logs or metrics
+   go to it, so the `workspace` scenario deletes each one before it ends, not at teardown.
 
 Then one command records, replays through the official Python SDK, and checks:
 
@@ -75,7 +83,8 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
 ## What it does
 
 1. **Write scenarios** (`scenarios/`): env groups, webhooks, projects and environments, registry
-   credentials, workspace settings (notification settings, which it restores, and Blueprint
+   credentials, workspace settings (notification settings, which it restores; the workspace log
+   and metrics streams, set only when none is, and deleted before the scenario ends; and Blueprint
    validation), the hand-invited workspace member (its role changed and put back straight away;
    the guard allows member writes on that account alone, and never the `ADMIN` role), a free static site (env vars, secret files, headers, routes, custom domains,
    deploys, suspend/resume, env group linking, cache purge), a free Node web service (deploys,
@@ -247,5 +256,4 @@ schema, so a schema failure here means its types are wrong, not that it crashes.
 - Build sources, unless the key has the `buildsources.read_write` scope. Without it the scenario's
   `POST /build-sources` is refused with a `403` and the rest of that part is skipped. The dashboard
   only offers the scope to workspaces with the `artifact_reuse` feature flag.
-- Workspace log and metrics streams. Render tests the endpoint before saving, so the placeholder
-  endpoints are refused with a `400`.
+- Workspace log and metrics streams, unless receivers are configured (see above).
