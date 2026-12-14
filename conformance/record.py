@@ -119,9 +119,14 @@ class Crawl:
     def allowed(self, item) -> bool:
         if not isinstance(item, dict):
             return False
-        nested = item.get("owner")
-        owner = item.get("ownerId") or item.get("workspaceId") or (nested.get("id") if isinstance(nested, dict) else None)
-        return owner is None or owner in self.owners
+        # Every ownership field present must name one of our workspaces. A malformed one (null, not
+        # a string, a bare string `owner`) or two that disagree is rejected; only an item with no
+        # ownership field at all (a deploy, say) is taken on its parent's say-so.
+        ids = [item[k] for k in ("ownerId", "workspaceId") if k in item]
+        if "owner" in item:
+            nested = item["owner"]
+            ids.append(nested.get("id") if isinstance(nested, dict) else None)
+        return all(isinstance(i, str) and i in self.owners for i in ids)
 
     def harvest(self, op_id: str, binding: dict, body) -> None:
         if op_id == "retrieve-env-group" and isinstance(body, dict):

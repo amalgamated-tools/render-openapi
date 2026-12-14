@@ -1337,9 +1337,19 @@ def test_a_malformed_env_group_does_not_stop_the_crawl(tmp_path):
     assert seen[-1] != f"/env-groups/{group}"  # the crawl went on past the malformed body
 
 
-def test_crawl_ignores_a_non_object_owner():
-    crawl = record.Crawl(None, [OWN], 1)
-    assert crawl.allowed({"id": "x", "owner": "tea-someone"})
+@pytest.mark.parametrize("item,ok", [
+    ({"id": "x"}, True),                                   # no ownership field: a deploy, say
+    ({"id": "x", "ownerId": OWN}, True),
+    ({"id": "x", "owner": {"id": OWN}}, True),
+    ({"id": "x", "owner": "tea-someone"}, False),          # a bare string owner
+    ({"id": "x", "ownerId": None}, False),
+    ({"id": "x", "ownerId": 7}, False),
+    ({"id": "x", "owner": {"id": None}}, False),
+    ({"id": "x", "ownerId": OWN, "owner": {"id": "tea-someone"}}, False),  # they disagree
+    ({"id": "x", "ownerId": OWN, "workspaceId": "tea-someone"}, False),
+])
+def test_crawl_takes_only_items_whose_ownership_is_ours(item, ok):
+    assert record.Crawl(None, [OWN], 1).allowed(item) is ok
 
 
 @pytest.mark.parametrize("value", ["0", "-2"])
@@ -1349,21 +1359,27 @@ def test_samples_must_be_positive(value):
         record._positive(value)
 
 
-def _x(status: int, failed: bool = False) -> dict:
+def _limited(status: int, failed: bool = False) -> dict:
     errs = [{"message": f"status {status} not declared (200)", "section": "E", "path": "/"}] if failed else []
     return {"status": status, "upstream": errs, "patched": errs}
 
 
 def test_a_retried_rate_limit_does_not_hide_a_key_refusal():
-    assert check.classify([_x(429), _x(403)], [], set(), []) == "refused by the key"
+    assert check.classify([_limited(429), _limited(403)], [], set(), []) == "refused by the key"
 
 
 def test_an_undeclared_rate_limit_beside_a_refusal_is_still_drift():
-    assert check.classify([_x(429, failed=True), _x(403, failed=True)], [], set(), []) == "new drift"
+    assert check.classify([_limited(429, failed=True), _limited(403, failed=True)], [], set(), []) == "new drift"
+
+
+def test_a_malformed_403_body_beside_a_retried_rate_limit_is_still_drift():
+    refused = {"status": 403, "upstream": [SCHEMA_ERR], "patched": [SCHEMA_ERR]}
+    assert check.classify([_limited(429), refused], [], set(), []) == "new drift"
+    assert check.classify([refused], [], set(), []) == "new drift"
 
 
 def test_only_rate_limits_are_not_a_key_refusal():
-    assert check.classify([_x(429)], [], set(), []) != "refused by the key"
+    assert check.classify([_limited(429)], [], set(), []) != "refused by the key"
 
 
 def test_the_metrics_endpoints_document_an_undeclared_429():
@@ -1371,3 +1387,10 @@ def test_the_metrics_endpoints_document_an_undeclared_429():
     assert ("429", "status") in quirks["GET /metrics/memory-limit"]
     assert ("429", "status") in quirks["DELETE /metrics-stream/{}"]
     assert ("429", "status") not in quirks.get("GET /services", set())
+
+
+def test_sweep_refuses_run_id_with_delete_unledgered(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["sweep.py", "--run-id", "20261213-000000-abcd", "--delete-unledgered"])
+    monkeypatch.setattr(sweep, "make_client", lambda *a, **k: pytest.fail("built a client"))
+    assert sweep.main() == 2
+    assert "can't be used together" in capsys.readouterr().err

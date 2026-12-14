@@ -296,6 +296,11 @@ def main() -> int:
     args = ap.parse_args()
     # `is not None`, not truthiness: an empty --run-id (say, from an unset shell variable) must be
     # refused, not read as "no run ID", which loads every run's ledger.
+    if args.run_id is not None and args.delete_unledgered:
+        # --delete-unledgered deletes every conformance- resource no loaded ledger lists, and --run-id
+        # loads only that run's ledger, so together they'd delete other runs' resources.
+        print("--run-id and --delete-unledgered can't be used together", file=sys.stderr)
+        return 2
     if args.run_id is not None and (problem := run_id_problem(args.run_id)):
         print(problem, file=sys.stderr)
         return 2
