@@ -36,7 +36,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import OUT, Client, GuardError, ListError, die, make_client, now_iso, reserve_run_dir, unwrap, verify_owner  # noqa: E402
+from lib import (  # noqa: E402
+    OUT, Client, GuardError, ListError, check_member, die, make_client, now_iso, reserve_run_dir, unwrap, verify_owner,
+)
 from scenarios import ORDER, PAID_ORDER, SUFFIXES, name, run_id_problem, run_teardown  # noqa: E402
 import sweep  # noqa: E402
 
@@ -317,7 +319,12 @@ def main() -> int:
     ap.add_argument("--reader", action="store_true",
                     help="crawl the read-only workspace (RENDER_READ_API_KEY, RENDER_READ_OWNER); implies --reads-only")
     ap.add_argument("--run-id", help="name of the output folder (default: the UTC time and a random tail)")
+    ap.add_argument("--remove-member", action="store_true",
+                    help="let the members scenario remove RENDER_CONFORMANCE_MEMBER from the workspace; "
+                         "it can only come back by a new invite from the dashboard")
     args = ap.parse_args()
+    if args.remove_member and (args.reads_only or args.reader):
+        die("--remove-member is a write; it can't be used with --reads-only or --reader")
     if args.reader:
         args.reads_only = True
 
@@ -346,6 +353,10 @@ def main() -> int:
         print(f"workspace {c.owner}: {named[0].get('name')!r}" if named else f"workspace {c.owner}: not visible to this key")
     else:
         print(f"workspace {c.owner}: {verify_owner(c).get('name')!r}")
+        check_member(c)
+        if args.remove_member and not c.member:
+            die("--remove-member needs RENDER_CONFORMANCE_MEMBER")
+        c.remove_member = args.remove_member
         # This run's names must be free before it writes anything: the sweep reports unledgered
         # resources with them as this run's possible leftovers. Run IDs are random by default; a
         # chosen one may not be. The sweep never deletes by name alone, so this is about clear

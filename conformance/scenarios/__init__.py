@@ -20,7 +20,7 @@ from typing import Any, Callable
 from lib import ListError, error_message, foreign_environments
 
 # Order matters only for readability of the exchange log; each scenario is self-contained.
-ORDER = ["workspace", "env_groups", "webhooks", "projects", "registry_credentials", "static_site", "web_service",
+ORDER = ["workspace", "members", "env_groups", "webhooks", "projects", "registry_credentials", "static_site", "web_service",
          "key_value", "postgres", "blueprints"]
 # Run only with --paid: these create services on the starter plan, billed by the minute while they
 # exist (a run keeps them for well under an hour).
