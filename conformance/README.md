@@ -24,7 +24,12 @@ Setup, once:
    RENDER_CONFORMANCE_OWNER=tea-…    # the conformance workspace
    RENDER_READ_API_KEY=rnd_…         # optional: a read-only key for a long-lived workspace
    RENDER_READ_OWNER=tea-…           # optional: that workspace
+   RENDER_CONFORMANCE_MEMBER=usr-…   # optional: a second account invited to the conformance workspace
    ```
+
+   The API can't invite anyone, so the `members` scenario needs a member invited by hand: a
+   separate Render account, never your own (the run stops if it's the key's own user). Without
+   `RENDER_CONFORMANCE_MEMBER` the scenario is skipped.
 
 Then one command records, replays through the official Python SDK, and checks:
 
@@ -54,6 +59,9 @@ Useful flags for `record.py`:
 - `--reads-only` skips the write scenarios and the sweep. It doesn't need the `conformance` workspace check.
 - `--read-owner tea-…` (repeatable) also crawls another workspace, **reads only**. Use it to find
   section-B values such as legacy Postgres plans, which exist only on long-lived resources.
+- `--remove-member` lets the `members` scenario remove `RENDER_CONFORMANCE_MEMBER` from the
+  workspace. The API can't invite it back, so later runs skip the scenario until someone invites
+  it again from the dashboard. Without the flag, the guard refuses the removal.
 - `--only static_site` runs one scenario. `--no-crawl` skips the crawl. `--samples N` sets the IDs tried per operation (default 3).
 
 After a killed or crashed run, `uv run conformance/sweep.py --run-id <id>` deletes that run's
@@ -68,7 +76,8 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
 
 1. **Write scenarios** (`scenarios/`): env groups, webhooks, projects and environments, registry
    credentials, workspace settings (notification settings, which it restores, and Blueprint
-   validation), a free static site (env vars, secret files, headers, routes, custom domains,
+   validation), the hand-invited workspace member (its role changed and put back straight away;
+   the guard allows member writes on that account alone, and never the `ADMIN` role), a free static site (env vars, secret files, headers, routes, custom domains,
    deploys, suspend/resume, env group linking, cache purge), a free Node web service (deploys,
    rollback, restart, its log stream over a WebSocket, and a build source built from the same repo), free Key Value (including the
    `/redis` aliases), free Postgres (database users, restart, suspend/resume) and a draft

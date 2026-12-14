@@ -66,12 +66,21 @@ brought up a new instance, and the service was suspended again. The run had no n
 listed `snapshotKey` is encrypted afresh on every read, so the same snapshot has a different key
 each time it's listed.
 
+A run of just `members` (`20261214-062319-mb15193`) covered `PATCH /owners/{id}/members/{userId}`,
+on a second account invited to the workspace by hand. It changed the member's role from
+`WORKSPACE_CONTRIBUTOR` to `WORKSPACE_VIEWER`, saw the change in the member list, and put it back.
+Both updates answered `200` with the member, and the run had no new drift. A second run with
+`--remove-member` (`20261214-183056-mr14424`) did the same role change, then covered
+`DELETE /owners/{id}/members/{userId}`: Render answered `204`, and the member was gone from the
+list. The API can't invite a member, so the account has to be invited again from the dashboard
+before `members` runs again.
+
 ### Coverage across every run
 
-Of the 275 operations in `openapi.json`, 262 have had at least one successful response in some
-run: a `2xx`, or for `GET /logs/subscribe` the WebSocket's `101`. The other 13:
+Of the 275 operations in `openapi.json`, 264 have had at least one successful response in some
+run: a `2xx`, or for `GET /logs/subscribe` the WebSocket's `101`. The other 11:
 
-- **Never called (8).** Member update and remove, which no scenario creates a target for; maintenance update and trigger, which need a
+- **Never called (6).** Maintenance update and trigger, which need a
   scheduled maintenance run; Postgres failover and recovery;
   and deleting the log and metrics streams.
 - **Called, but never succeeded (5).** Reading the workspace's log and metrics streams gets `404`

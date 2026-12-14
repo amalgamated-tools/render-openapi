@@ -205,6 +205,12 @@ MAX_DISK_GB = 1
 # what it found.
 OWNER_PATHS = ("/notification-settings/owners/", "/logs/streams/owner/", "/metrics-stream/")
 
+# Workspace members. The API can't invite anyone, so the members scenario works on one account that
+# was invited by hand (RENDER_CONFORMANCE_MEMBER), and the guard allows member writes on it alone.
+# Its role may only be set to one of these: never ADMIN, so a run can't hand out admin rights. A
+# removal needs --remove-member as well, because the account can only come back by a new invite.
+MEMBER_ROLES = frozenset({"DEVELOPER", "WORKSPACE_CONTRIBUTOR", "WORKSPACE_BILLING", "WORKSPACE_VIEWER"})
+
 # Body and query fields that name other resources. Every ID in them must be this run's, as in the
 # path. `deploy` is nested: build-source builds and links pick services to deploy with it.
 ID_FIELDS = ("resourceIds", "serviceIds", "envGroupIds", "environmentIds", "projectId", "environmentId",
@@ -300,7 +306,8 @@ def _ids_in(src: Any) -> list[tuple[str, str]]:
 
 
 def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, params: dict | None = None,
-                paid: bool = False, kept: frozenset[str] | set[str] = frozenset()) -> None:
+                paid: bool = False, kept: frozenset[str] | set[str] = frozenset(),
+                member: str | None = None, remove_member: bool = False) -> None:
     """Refuse any write that could touch something other than this run's own resources, or that
     could cost more than a free plan (or, with `paid`, the `starter` plan within the limits above).
     `kept` resources (KEPT_NAME) may only get the writes in KEPT_WRITES."""
@@ -313,6 +320,9 @@ def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, p
     segs = [s for s in path.split("/") if s]
     if any(s in (".", "..") for s in segs):
         raise GuardError(f"{method.upper()} {path}: a write path may not contain '.' or '..' segments")
+    if segs[:1] == ["owners"] and "members" in segs:
+        _check_member_write(method, path, segs, body, owner, params, member, remove_member)
+        return
     owner_path = path.startswith(OWNER_PATHS) and segs[-1] == owner
     # A sandbox group credential's ID is chosen by whoever made it, so it doesn't look like an ID
     # and the check below wouldn't catch it. It must be this run's.
@@ -563,6 +573,8 @@ class Client:
     writes_allowed: bool = False
     paid: bool = False  # --paid: services may use PAID_PLAN
     kept: set[str] = field(default_factory=set)  # IDs of KEPT_NAME resources found this run
+    member: str | None = None  # RENDER_CONFORMANCE_MEMBER: the one workspace member a run may change
+    remove_member: bool = False  # --remove-member: the member may also be removed
     _http: httpx.Client = field(init=False)
     ws_connect: Any = None  # websockets.sync.client.connect; tests pass a fake
 
@@ -591,7 +603,7 @@ class Client:
             if not self.writes_allowed:
                 raise GuardError(f"{method.upper()} {path}: writes are off (owner check failed or --reads-only)")
             check_write(method, path, json_body if form is None else form, self.owner, self.ledger, params,
-                        paid=self.paid, kept=self.kept)
+                        paid=self.paid, kept=self.kept, member=self.member, remove_member=self.remove_member)
         sent = json_body
         if form is not None or files is not None:
             sent = dict(form or {}) | {k: f"<file {v[0]}>" for k, v in (files or {}).items()}
@@ -829,6 +841,43 @@ def reserve_run_dir(run_dir: Path, meta: dict) -> None:
     (run_dir / RUN_MARKER).write_text(json.dumps(meta, indent=2) + "\n")
 
 
+def _check_member_write(method: str, path: str, segs: list[str], body: Any, owner: str,
+                        params: dict | None, member: str | None, remove_member: bool) -> None:
+    where = f"{method.upper()} {path}"
+    if not member:
+        raise GuardError(f"{where}: member writes need RENDER_CONFORMANCE_MEMBER")
+    if segs != ["owners", owner, "members", member]:
+        raise GuardError(f"{where}: the only member a run may change is {member} in {owner}")
+    if params:
+        raise GuardError(f"{where}: a member write takes no query parameters")
+    if method == "patch":
+        if not (isinstance(body, dict) and set(body) == {"role"} and body["role"] in MEMBER_ROLES):
+            raise GuardError(f"{where}: the body must be just a role, one of {', '.join(sorted(MEMBER_ROLES))}")
+    elif method == "delete":
+        if not remove_member:
+            raise GuardError(f"{where}: removing the member needs --remove-member; "
+                             "it can only come back by a new invite")
+        if body is not None:
+            raise GuardError(f"{where}: a member removal takes no body")
+    else:
+        raise GuardError(f"{where}: only PATCH and DELETE may write a member")
+
+
+def check_member(client: Client) -> None:
+    """Stop the run if RENDER_CONFORMANCE_MEMBER is the key's own user: the members scenario would
+    change, and could remove, the account running it."""
+    if not client.member:
+        return
+    if not ID_RE.match(client.member) or not client.member.startswith("usr-"):
+        die(f"RENDER_CONFORMANCE_MEMBER={client.member!r} is not a user ID (usr-...)")
+    me = client.request("get", "/users")
+    me_id = me.json().get("id") if me.status_code == 200 and isinstance(me.json(), dict) else None
+    if not me_id:
+        die(f"couldn't read this key's own user (GET /users -> {me.status_code}) to check RENDER_CONFORMANCE_MEMBER")
+    if me_id == client.member:
+        die(f"RENDER_CONFORMANCE_MEMBER={client.member} is this key's own user; use a separate account")
+
+
 def verify_owner(client: Client) -> dict:
     """The write guard: the owner must be visible to this key and have 'conformance' in its name."""
     owners = client.list_all("/owners")
@@ -851,4 +900,5 @@ def make_client(run_dir: Path, spec_path: Path = ROOT / "openapi.json", reader: 
     run_dir.mkdir(parents=True, exist_ok=True)
     return Client(api_key=key, owner=owner, run_dir=run_dir, spec=Spec(spec_path),
                   ledger=Ledger(run_dir / "ledger.jsonl"),
-                  base_url=os.environ.get("RENDER_API_BASE_URL", DEFAULT_BASE_URL))
+                  base_url=os.environ.get("RENDER_API_BASE_URL", DEFAULT_BASE_URL),
+                  member=None if reader else os.environ.get("RENDER_CONFORMANCE_MEMBER") or None)
