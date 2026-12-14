@@ -1347,3 +1347,27 @@ def test_samples_must_be_positive(value):
     import argparse
     with pytest.raises(argparse.ArgumentTypeError):
         record._positive(value)
+
+
+def _x(status: int, failed: bool = False) -> dict:
+    errs = [{"message": f"status {status} not declared (200)", "section": "E", "path": "/"}] if failed else []
+    return {"status": status, "upstream": errs, "patched": errs}
+
+
+def test_a_retried_rate_limit_does_not_hide_a_key_refusal():
+    assert check.classify([_x(429), _x(403)], [], set(), []) == "refused by the key"
+
+
+def test_an_undeclared_rate_limit_beside_a_refusal_is_still_drift():
+    assert check.classify([_x(429, failed=True), _x(403, failed=True)], [], set(), []) == "new drift"
+
+
+def test_only_rate_limits_are_not_a_key_refusal():
+    assert check.classify([_x(429)], [], set(), []) != "refused by the key"
+
+
+def test_the_metrics_endpoints_document_an_undeclared_429():
+    quirks = check.documented_ops()
+    assert ("429", "status") in quirks["GET /metrics/memory-limit"]
+    assert ("429", "status") in quirks["DELETE /metrics-stream/{}"]
+    assert ("429", "status") not in quirks.get("GET /services", set())

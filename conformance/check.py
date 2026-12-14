@@ -383,7 +383,10 @@ def classify(exchanges: list[dict], patches: list[str], quirk: set[tuple[str, st
     """One operation's class, from its judged exchanges ({"status", "upstream", "patched"})."""
     up_fail = any(x["upstream"] for x in exchanges)
     pa_fail = any(x["patched"] for x in exchanges)
-    if all(x["status"] == 403 for x in exchanges):
+    # A rate-limited retry doesn't change what the key was refused; a 429 the spec doesn't declare
+    # still fails the operation below.
+    refused = [x for x in exchanges if not (x["status"] == 429 and not x["patched"])]
+    if refused and all(x["status"] == 403 for x in refused):
         return "refused by the key"
     if pa_fail:
         documented = all(is_documented(quirk, x["status"], x["patched"], excused) for x in exchanges if x["patched"])
