@@ -432,9 +432,12 @@ WEB = {"type": "web_service", "name": "x", "ownerId": OWN}
     ("post", "/services", WEB | {"serviceDetails": {"plan": "standard"}}, True, False),
     ("patch", f"/services/{SRV_ID}", {"serviceDetails": {"plan": "pro"}}, True, False),
     ("post", f"/services/{SRV_ID}/preview", {"imagePath": "nginx:stable", "plan": "standard"}, True, False),
-    # Datastores stay free even with --paid.
+    # Key Value stays free even with --paid; Postgres may use its cheapest paid plan with --paid
+    # (tests/test_postgres_paid.py has the rest).
     ("post", "/key-value", {"ownerId": OWN, "name": "x", "plan": "starter"}, True, False),
-    ("patch", "/postgres/dpg-minemineminemine-a", {"plan": "basic_256mb"}, True, False),
+    ("patch", "/postgres/dpg-minemineminemine-a", {"plan": "basic_256mb"}, True, True),
+    ("patch", "/postgres/dpg-minemineminemine-a", {"plan": "basic_256mb"}, False, False),
+    ("patch", "/postgres/dpg-minemineminemine-a", {"plan": "standard"}, True, False),
     ("post", "/postgres", {"ownerId": OWN, "name": "x"}, True, False),
     # Limits hold on every run.
     ("post", f"/services/{SRV_ID}/scale", {"numInstances": 2}, True, True),

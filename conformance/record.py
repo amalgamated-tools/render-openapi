@@ -39,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib import (  # noqa: E402
     OUT, Client, GuardError, ListError, check_member, die, make_client, now_iso, reserve_run_dir, unwrap, verify_owner,
 )
-from scenarios import ORDER, PAID_ORDER, SUFFIXES, name, run_id_problem, run_teardown  # noqa: E402
+from scenarios import FAILOVER_ORDER, ORDER, PAID_ORDER, SUFFIXES, name, run_id_problem, run_teardown  # noqa: E402
 import sweep  # noqa: E402
 
 # list operationId -> (binding name, how to get it from an unwrapped list item).
@@ -322,7 +322,12 @@ def main() -> int:
     ap.add_argument("--remove-member", action="store_true",
                     help="let the members scenario remove RENDER_CONFORMANCE_MEMBER from the workspace; "
                          "it can only come back by a new invite from the dashboard")
+    ap.add_argument("--failover", action="store_true",
+                    help=f"also run {', '.join(FAILOVER_ORDER)}: a high-availability Postgres on "
+                         "lib.POSTGRES_HA_PLAN, created, failed over and deleted; needs --paid")
     args = ap.parse_args()
+    if args.failover and (args.reads_only or args.reader or not args.paid):
+        die("--failover needs --paid, and can't be used with --reads-only or --reader")
     if args.remove_member and (args.reads_only or args.reader):
         die("--remove-member is a write; it can't be used with --reads-only or --reader")
     if args.reader:
@@ -337,13 +342,17 @@ def main() -> int:
     # treat that run's leftovers as this one's; reserving the folder atomically rules that out.
     reserve_run_dir(run_dir, {"runId": run_id, "started": now_iso(), "readsOnly": args.reads_only})
     c = make_client(run_dir, reader=args.reader)
-    unknown = sorted(set(args.only or ()) - set(ORDER) - set(PAID_ORDER))
+    unknown = sorted(set(args.only or ()) - set(ORDER) - set(PAID_ORDER) - set(FAILOVER_ORDER))
     if unknown:
         die(f"no such scenario: {', '.join(unknown)}")
     paid_only = sorted(set(args.only or ()) & set(PAID_ORDER))
     if paid_only and not args.paid:
         die(f"{', '.join(paid_only)} need --paid")
+    failover_only = sorted(set(args.only or ()) & set(FAILOVER_ORDER))
+    if failover_only and not args.failover:
+        die(f"{', '.join(failover_only)} need --paid --failover")
     c.paid = args.paid and not args.reads_only
+    c.failover = args.failover and c.paid
     print(f"run {run_id} -> {run_dir}")
 
     if args.reads_only:
@@ -375,7 +384,8 @@ def main() -> int:
         c.teardown = {}  # scenarios queue their deletes here; they run after the crawl
     try:
         if not args.reads_only:
-            for mod_name in args.only or ORDER + (PAID_ORDER if args.paid else []):
+            for mod_name in args.only or (ORDER + (PAID_ORDER if args.paid else [])
+                                          + (FAILOVER_ORDER if args.failover else [])):
                 print(f"== scenario {mod_name}")
                 c.scenario = mod_name
                 try:
