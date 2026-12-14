@@ -63,9 +63,16 @@ def redact_logs(body: Any) -> Any:
     if isinstance(body, dict) and isinstance(body.get("logs"), list):
         body = dict(body, logs=[dict(l, message="<log line, not kept>") if isinstance(l, dict) and "message" in l
                                 else l for l in body["logs"]])
-    elif isinstance(body, dict) and "labels" in body and "message" in body:
-        # One entry from the log stream. An error body ({id, message}) has no labels and is kept.
-        body = dict(body, message="<log line, not kept>")
+    return body
+
+
+def redact_log_frame(body: Any) -> Any:
+    """One message received on the log stream, whatever its shape: a string is replaced, as is an
+    entry's string `message`. A `message` of another type is kept for the checker to report."""
+    if isinstance(body, str):
+        return "<log line, not kept>"
+    if isinstance(body, dict) and isinstance(body.get("message"), str):
+        return dict(body, message="<log line, not kept>")
     return body
 
 
@@ -607,7 +614,7 @@ class Client:
 
     def stream_events(self, path: str, params: dict | None = None, timeout: float = 60) -> tuple[int, list[dict], bool]:
         """GET a server-sent event stream and read it until the server closes it or `timeout`
-        seconds pass with nothing sent. Returns the status, the events ({event, id, data}, with
+        seconds pass, whether or not it keeps sending (keep-alives would otherwise hold it open). Returns the status, the events ({event, id, data}, with
         `data` parsed when it's JSON) and whether the server closed the stream. One exchange is
         recorded, holding the events."""
         _api_path("get", path)
@@ -620,8 +627,11 @@ class Client:
                 self._record("get", path, params, None, resp)
                 return resp.status_code, [], True
             frame: dict[str, list[str]] = {}
+            deadline = time.monotonic() + timeout
             try:
                 for line in resp.iter_lines():
+                    if time.monotonic() > deadline:
+                        break
                     if line == "":
                         # As in the SSE standard, a block with no data (a bare `retry:`, say) is
                         # not an event. Render sent one such block in the first live run.
@@ -631,9 +641,10 @@ class Client:
                     elif not line.startswith(":"):
                         k, _, v = line.partition(":")
                         frame.setdefault(k, []).append(v[1:] if v.startswith(" ") else v)
-                if "data" in frame:
-                    events.append(_sse_event(frame))
-                closed = True
+                else:
+                    # A frame cut off by the close, with no blank line after it, is never
+                    # dispatched, as in the SSE standard.
+                    closed = True
             except httpx.ReadTimeout:
                 pass
             self._write_exchange("get", path, params, None, resp.status_code, resp.headers.get("content-type"),
@@ -647,7 +658,7 @@ class Client:
         when JSON). Each message is recorded as an exchange with the handshake's status (101); a
         refused handshake is recorded as an ordinary response."""
         _api_path("get", path)
-        from websockets.exceptions import InvalidStatus  # only the log stream needs websockets
+        from websockets.exceptions import ConnectionClosedOK, InvalidStatus  # only the log stream needs websockets
         url = re.sub(r"^http", "ws", self.base_url.rstrip("/")) + path
         if params:
             url += "?" + urlencode(params, doseq=True)
@@ -666,10 +677,10 @@ class Client:
             while len(got) < messages:
                 try:
                     raw = ws.recv(timeout=timeout)
-                except TimeoutError:
+                except (TimeoutError, ConnectionClosedOK):
                     break
                 try:
-                    body, kind = json.loads(raw), "json"
+                    body, kind = redact_log_frame(json.loads(raw)), "json"
                 except ValueError:
                     body, kind = f"<{len(raw)} bytes, not JSON, not kept>", "text"
                 got.append(body)
@@ -681,7 +692,6 @@ class Client:
         return dataclass_replace(self, api_key=api_key, writes_allowed=False, paid=False, kept=set())
 
     def _record(self, method, path, params, body, resp):
-        tmpl = self.spec.template(method, path)
         if not resp.content:
             rbody, kind = None, "empty"
         else:

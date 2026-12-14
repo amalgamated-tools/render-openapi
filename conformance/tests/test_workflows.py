@@ -33,6 +33,7 @@ class WorkflowRender:
         self.flow_end = "succeeded"
         self.wait_starts = True  # False: `wait` stays pending, as a task with no capacity would
         self.events_close = True  # False: the event stream stays open after the last event
+        self.truncate_last = False  # True: the stream closes before the last event's blank line
         self.event_ids: list[str] | None = None  # the runs the stream sends events for; None: all asked
         self.writes: list[tuple[str, str]] = []
         self.n = 0
@@ -160,7 +161,10 @@ class WorkflowRender:
         for i in sent:
             t = self.tasks[i]
             data = json.dumps({k: t[k] for k in ("id", "taskId", "status", "results")}, indent=1)
-            frames.append(f"event: task.{t['status']}\n" + "".join(f"data: {l}\n" for l in data.splitlines()) + "\n")
+            # Render names every final event task.completed; the status is in the data (run wf23761).
+            frames.append("event: task.completed\n" + "".join(f"data: {l}\n" for l in data.splitlines()) + "\n")
+        if self.truncate_last:
+            frames[-1] = frames[-1][:-1]
 
         def body():
             for f in frames:
@@ -398,7 +402,7 @@ def test_event_stream_is_recorded_with_each_run_final_status(wf_client):
     assert row["status"] == 200 and row["bodyKind"] == "events"
     assert row["contentType"].startswith("text/event-stream")
     assert sorted((e["event"], e["data"]["status"]) for e in row["body"]) == \
-        [("task.canceled", "canceled"), ("task.completed", "completed")]
+        [("task.completed", "canceled"), ("task.completed", "completed")]
     assert sorted(row["query"]["taskRunIds"]) == sorted(fake.tasks)
 
 
@@ -414,6 +418,13 @@ def _finished_runs(wf_client):
 def test_event_stream_missing_a_run_fails(wf_client):
     fake, c, want = _finished_runs(wf_client)
     fake.event_ids = list(want)[:1]
+    with pytest.raises(RuntimeError, match="expected"):
+        workflows._event_stream(c, want)
+
+
+def test_event_stream_whose_last_frame_is_cut_off_fails(wf_client):
+    fake, c, want = _finished_runs(wf_client)
+    fake.truncate_last = True
     with pytest.raises(RuntimeError, match="expected"):
         workflows._event_stream(c, want)
 

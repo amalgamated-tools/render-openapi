@@ -80,7 +80,7 @@ def _event_stream(c, want: dict[str, str]) -> None:
     if any(seen.get(rid) != st for rid, st in want.items()):
         raise RuntimeError(f"GET /task-runs/events: expected {want}, got {seen} from {len(events)} events")
     if not closed:
-        raise RuntimeError(f"GET /task-runs/events: still open {EVENT_TIMEOUT}s after the last event, "
+        raise RuntimeError(f"GET /task-runs/events: still open after {EVENT_TIMEOUT}s, "
                            "though every run has finished")
 
 
