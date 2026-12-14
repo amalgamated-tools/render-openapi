@@ -84,13 +84,24 @@ stream with only `preview` clears its endpoint.
 
 ### Coverage across every run
 
-Of the 275 operations in `openapi.json`, 270 have had at least one successful response in some
-run: a `2xx`, or for `GET /logs/subscribe` the WebSocket's `101`. The other 5:
+Of the 275 operations in `openapi.json`, 273 have had at least one successful response in some
+run: a `2xx`, or for `GET /logs/subscribe` the WebSocket's `101`. The other 2 are maintenance
+update and trigger, which have never been called: they need a maintenance run that only Render can
+schedule.
 
-- **Never called (4).** Maintenance update and trigger, which need a scheduled maintenance run;
-  Postgres failover and recovery.
-- **Called, but never succeeded (1).** `POST /postgres/{id}/export` gets `400` ("database is a free
-  tier database").
+The 3 paid Postgres operations were covered on 2026-12-14 with `--paid --failover`:
+
+- **Export:** `POST /postgres/{id}/export` answers `202` on the kept `basic_256mb` database. In the
+  first run (`20261214-200744-pg14395`) the export list stayed empty for the whole 15-minute wait.
+  In `20261214-203133-pg32116` a new export was listed within the run.
+- **Recovery:** `GET /recovery` only gives the earliest restore point (`startsAt`). Render's latest
+  point can lag well behind the present: in `20261214-202646-pg32237`, a restore to 2 minutes ago
+  got `400` because the latest point was still 20:19 UTC. Restoring to `startsAt` worked in
+  `20261214-203133-pg32116`.
+- **Failover:** on a new `pro_4gb` high-availability database, the first failover right after it
+  became `available` got `500 internal server error`. In `20261214-202646-pg32237` the retry a
+  minute later got `202`, and the database was `available` again afterwards. Nothing in the API
+  shows whether the standby is ready.
 
 ## Every difference seen
 
@@ -252,9 +263,10 @@ except the headers and route bodies, which need client code.
 
 ## Not covered
 
-- Paid Postgres and Key Value, and anything that needs a resource the scenarios
-  don't create: workflows and sandboxes were only read, in the long-lived workspace. Free plans
-  refused `scale`, the web service's `cache/purge` and the Postgres `export`.
+- Paid Key Value, and anything that needs a resource the scenarios don't create: workflows and
+  sandboxes were only read, in the long-lived workspace. Free plans refused `scale` and the web
+  service's `cache/purge`. Paid Postgres is covered only by `postgres_kept` and
+  `postgres_failover`, not by the other Postgres scenarios.
 - Legacy data: the throwaway workspace has none, so "possibly fixed" can't become "fixed" from
   these runs.
 - Retries after more than one consecutive `429`. The run saw three single `429`s, each cleared

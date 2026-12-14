@@ -264,7 +264,7 @@ def test_resource_named_after_preflight_survives_the_run(tmp_path, monkeypatch):
             fake.state[SRV] = dict(kind="service", name=PREFIX + "srv", ownerId=OWN)
 
     monkeypatch.setattr(record, "OUT", tmp_path / "out")
-    monkeypatch.setattr(record, "make_client", lambda run_dir, reader=False: c)
+    monkeypatch.setattr(record, "make_client", lambda run_dir, reader=False, run_id=None: c)
     monkeypatch.setattr(record, "verify_owner", lambda c: {"name": "conformance"})
     monkeypatch.setattr(record.importlib, "import_module", lambda m: Other)
     monkeypatch.setattr(sys, "argv", ["record.py", "--run-id", RUN, "--only", "webhooks", "--no-crawl"])
@@ -304,7 +304,7 @@ def test_record_refuses_a_run_id_whose_names_are_taken(tmp_path, monkeypatch):
     c.writes_allowed = False
     writes = []
     monkeypatch.setattr(record, "OUT", tmp_path / "out")
-    monkeypatch.setattr(record, "make_client", lambda run_dir, reader=False: c)
+    monkeypatch.setattr(record, "make_client", lambda run_dir, reader=False, run_id=None: c)
     monkeypatch.setattr(record, "verify_owner", lambda c: {"name": "conformance"})
     monkeypatch.setattr(record.importlib, "import_module", lambda m: writes.append(m))
     monkeypatch.setattr(sys, "argv", ["record.py", "--run-id", RUN, "--only", "webhooks", "--no-crawl"])
@@ -432,9 +432,12 @@ WEB = {"type": "web_service", "name": "x", "ownerId": OWN}
     ("post", "/services", WEB | {"serviceDetails": {"plan": "standard"}}, True, False),
     ("patch", f"/services/{SRV_ID}", {"serviceDetails": {"plan": "pro"}}, True, False),
     ("post", f"/services/{SRV_ID}/preview", {"imagePath": "nginx:stable", "plan": "standard"}, True, False),
-    # Datastores stay free even with --paid.
+    # Key Value stays free even with --paid; Postgres may use its cheapest paid plan with --paid
+    # (tests/test_postgres_paid.py has the rest).
     ("post", "/key-value", {"ownerId": OWN, "name": "x", "plan": "starter"}, True, False),
-    ("patch", "/postgres/dpg-minemineminemine-a", {"plan": "basic_256mb"}, True, False),
+    ("patch", "/postgres/dpg-minemineminemine-a", {"plan": "basic_256mb"}, True, True),
+    ("patch", "/postgres/dpg-minemineminemine-a", {"plan": "basic_256mb"}, False, False),
+    ("patch", "/postgres/dpg-minemineminemine-a", {"plan": "standard"}, True, False),
     ("post", "/postgres", {"ownerId": OWN, "name": "x"}, True, False),
     # Limits hold on every run.
     ("post", f"/services/{SRV_ID}/scale", {"numInstances": 2}, True, True),

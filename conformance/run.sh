@@ -8,7 +8,12 @@
 #   conformance/run.sh            both (the read crawl is skipped if its variables aren't set)
 #   conformance/run.sh writes     just the conformance workspace
 #   conformance/run.sh reads      just the read-only workspace
-#   conformance/run.sh --paid     also the paid scenarios (starter plan, billed by the minute)
+#   conformance/run.sh --paid     also the paid scenarios (starter plan, billed by the minute),
+#                                 and a kept Postgres, conformance-kept, billed every month
+#                                 until it's deleted in the dashboard
+#   conformance/run.sh --paid --failover
+#                                 and a high-availability Postgres failover (a pro plan, billed
+#                                 by the minute; deleted at the end of the run)
 #
 # Also available as `mise run conformance [writes|reads] [--paid]`. Each run is replayed through the Python
 # SDK at ../../render/sdk (if present) and checked; reports land in conformance/out/<run-id>/.
@@ -26,10 +31,14 @@ fi
 
 which=all
 if [[ $# -gt 0 && "$1" != -* ]]; then which="$1"; shift; fi
-case "$which" in all|writes|reads) ;; *) echo "usage: $0 [all|writes|reads] [--paid]" >&2; exit 2 ;; esac
+case "$which" in all|writes|reads) ;; *) echo "usage: $0 [all|writes|reads] [--paid [--failover]]" >&2; exit 2 ;; esac
 paid=()
 for arg in "$@"; do
-  case "$arg" in --paid) paid=(--paid) ;; *) echo "usage: $0 [all|writes|reads] [--paid]" >&2; exit 2 ;; esac
+  case "$arg" in
+    --paid) paid+=(--paid) ;;
+    --failover) paid+=(--failover) ;;
+    *) echo "usage: $0 [all|writes|reads] [--paid [--failover]]" >&2; exit 2 ;;
+  esac
 done
 
 SDK="$ROOT/../../render/sdk"

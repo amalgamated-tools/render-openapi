@@ -70,6 +70,9 @@ Useful flags for `record.py`:
 - `--remove-member` lets the `members` scenario remove `RENDER_CONFORMANCE_MEMBER` from the
   workspace. The API can't invite it back, so later runs skip the scenario until someone invites
   it again from the dashboard. Without the flag, the guard refuses the removal.
+- `--failover` (with `--paid`) also runs `postgres_failover`, which creates a high-availability
+  Postgres on a pro plan. Without the flag, the guard refuses that plan, high availability and any
+  failover.
 - `--only static_site` runs one scenario. `--no-crawl` skips the crawl. `--samples N` sets the IDs tried per operation (default 3).
 
 After a killed or crashed run, `uv run conformance/sweep.py --run-id <id>` deletes that run's
@@ -113,6 +116,29 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    suspended, and fails if it can't. A run stops without writing if the service or disk list fails,
    or if the service or disk named `conformance-kept` isn't the nginx service and `/var/conformance`
    disk this scenario creates. To remove it, delete `conformance-kept` in the dashboard.
+
+   `--paid` also runs `postgres_kept`. A free database can't export, and point-in-time recovery
+   needs backups that a database made during a run doesn't have yet. So this scenario keeps one
+   `basic_256mb` Postgres with a 1 GB disk, named `conformance-kept`, across runs. It's billed
+   for as long as it exists, not just during runs. Every run starts an export. While the export
+   runs, if `GET /recovery` says `AVAILABLE`, it restores the database to its earliest restore point
+   (`startsAt`) as a new database named for the run. The response doesn't give the latest point,
+   which can lag well behind the present, so `startsAt` is the only time sure to be accepted. It
+   waits for the copy to be available, and deletes it at teardown. Then it waits for the export to
+   be listed. The guard allows only export and recovery on the kept database, and a recovery body
+   with only this run's `pg-pitr` name and a time with an offset. Recorded exports keep their
+   shape, but not their `url`, a signed link to the dump. A run stops without writing if the list
+   fails, or if the database named `conformance-kept` isn't the one this scenario creates: the
+   plan, version, region and owner above, no high availability or read replicas, and a 1 GB disk
+   with autoscaling off, since a recovery copies the disk. To remove it, delete
+   `conformance-kept` in the dashboard.
+
+   With `--paid --failover` (`mise run conformance -- --paid --failover`), `postgres_failover`
+   creates a `pro_4gb` Postgres with high availability and a 1 GB disk, waits for it to be
+   available, fails it over (retrying a `500` for up to 15 minutes, which Render answers while the
+   standby isn't ready), waits for it to be available again, and deletes it at teardown. It's
+   billed by the minute, at several times the kept database's rate, so it never runs with plain
+   `--paid`.
 
    `--paid` also runs `sandboxes`. The API can't delete a sandbox group, so it keeps one group named
    `conformance-kept` across runs, and the sweep never touches it. Each run makes and removes a
@@ -192,8 +218,12 @@ Every write goes through `lib.check_write`, which refuses:
 - an `ownerId` other than the conformance workspace, or a create with no `ownerId` (except those
   tied to a resource of this run instead: environments, workflow versions, runs and disks)
 - a path, `projectId`, `environmentId` or `resourceIds` (body or query) naming an ID this run didn't create (the ledger, `out/<run>/ledger.jsonl`)
-- any plan other than `free` (with `--paid`, also `starter`, for services only; Postgres and Key
-  Value stay free), and a create other than a static site that doesn't name its plan
+- any plan other than `free` (with `--paid`, also `starter` for services and `basic_256mb` for
+  Postgres, plus `pro_4gb` for Postgres with `--failover`; Key Value stays free), and a create
+  other than a static site that doesn't name its plan
+- on Postgres: a paid create without `diskSizeGB`, high availability except on `pro_4gb` with
+  `--failover`, read replicas, disk autoscaling, a failover without `--failover`, and a recovery
+  without `--paid` or with anything but this run's `pg-pitr` name and a time with an offset
 - more than 2 instances (`numInstances`, autoscaling `max`), a disk over 1 GB, or a job `planId`,
   on any run
 
@@ -251,8 +281,8 @@ schema, so a schema failure here means its types are wrong, not that it crashes.
 - A scheduled GitHub Action. It would need the scoped key and the owner ID as secrets. Add it once
   a few manual runs show cleanup is reliable.
 - Write operations with no scenario: those that need a resource the harness won't create
-  (starting or approving a Blueprint sync, which deploys), paid Postgres (failover, point-in-time recovery), and
-  paid operations when `--paid` isn't given. They appear under "Not exercised".
+  (starting or approving a Blueprint sync, which deploys), maintenance runs, which only Render can
+  schedule, and paid operations when `--paid` (or, for failover, `--failover`) isn't given. They appear under "Not exercised".
 - Build sources, unless the key has the `buildsources.read_write` scope. Without it the scenario's
   `POST /build-sources` is refused with a `403` and the rest of that part is skipped. The dashboard
   only offers the scope to workspaces with the `artifact_reuse` feature flag.
