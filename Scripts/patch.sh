@@ -79,15 +79,20 @@ echo "==> Correcting the disk snapshot list's success status"
 # generated client would treat as undocumented. See the script.
 python3 "$DIR/disk-quirks.py" "$SPEC"
 
+echo "==> Letting an image deploy's commit be null"
+# Image-backed services' deploys send "commit": null, which the spec doesn't allow. See the script.
+python3 "$DIR/deploy-quirks.py" "$SPEC"
+
 echo "==> Correcting the metrics endpoints the spec misdescribes"
 # bandwidth-sources returns the ordinary time-series array, not the envelope the spec describes;
 # the filter endpoints reject parameters the spec declares (and require one it deprecates). See
 # the script.
 python3 "$DIR/metrics-quirks.py" "$SPEC"
 
-echo "==> Letting a task run without results decode"
+echo "==> Letting empty workflow lists and a task run without results decode"
+# GET /workflows, /workflowversions and /tasks send `null` instead of `[]` when there are none;
 # GET /task-runs/{taskRunId} sends `"results": null` for failed, canceled and unfinished runs; the
-# spec says it's a required array. See the script.
+# spec says each is an array. See the script.
 python3 "$DIR/workflow-quirks.py" "$SPEC"
 
 echo "==> Letting blueprint statuses, sync states and resource types be any string"

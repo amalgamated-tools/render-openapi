@@ -20,6 +20,12 @@ Measured 2026-11 against a real workspace: `deploy_ended`, `server_failed`, `job
 `cron_job_run_ended` all carry `reason` objects (`nonZeroExit`, `oomKilled.memoryLimit`,
 `evicted` + `evictionReason`) that the union decoder discarded.
 
+The same script also fixes the event `type` enum on the list. `GET /events/{eventId}` lists 69
+event types, but `serviceEventWithCursor.event.type` and the `type` filter (`eventTypeParam`) list
+only 44 of them. The list returns the others anyway: on 2026-12-13 a static site's cache purge
+put an `edge_cache_purged` event in `GET /services/{id}/events`, and a strict decoder failed the
+whole page. Both list enums get every value of the single-event enum, in its order.
+
 Runs after flatten-path-refs.py in patch.sh. Idempotent.
 """
 import json
@@ -38,6 +44,16 @@ def patch(event_schema, where):
         print(f"  warn: no `details` on {where} — spec may have changed", file=sys.stderr)
         return
     props["details"] = dict(FREEFORM)
+
+
+def widen(schema, values, where):
+    """Add to `schema`'s enum (or each enum member of its anyOf) the values it lacks."""
+    targets = [schema] + [m for m in (schema or {}).get("anyOf", []) if "enum" in m]
+    targets = [t for t in targets if t and "enum" in t]
+    if not targets:
+        print(f"  warn: no event-type enum on {where} — spec may have changed", file=sys.stderr)
+    for t in targets:
+        t["enum"] += [v for v in values if v not in t["enum"]]
 
 
 def main():
@@ -59,6 +75,13 @@ def main():
         print("  warn: GET /events/{eventId} 200 schema not found", file=sys.stderr)
     else:
         patch(single, "GET /events/{eventId}")
+        values = single.get("properties", {}).get("type", {}).get("enum")
+        if not values:
+            print("  warn: GET /events/{eventId} has no `type` enum", file=sys.stderr)
+        else:
+            widen((listed or {}).get("properties", {}).get("type"), values, "serviceEventWithCursor.event.type")
+            param = spec.get("components", {}).get("parameters", {}).get("eventTypeParam", {})
+            widen(param.get("schema"), values, "eventTypeParam")
 
     with open(path, "w") as f:
         json.dump(spec, f, indent=2)

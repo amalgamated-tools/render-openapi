@@ -63,17 +63,23 @@ The spec marks these required and non-nullable. A strict decoder fails the whole
 | `postgres.ipAllowList`, `postgresDetail.ipAllowList`, `keyValue.ipAllowList`, `keyValueDetail.ipAllowList` | `null` when external access is off | 2026-12-12: now `[]`, so this looks fixed | `relax-nullable.py` |
 | `GET /logs` → `logs` | `null` when the window has no entries | 2026-12-12: now `[]`, so this looks fixed | `relax-nullable.py` |
 | `GET /task-runs/{id}` → `results` | `null` for any run that returned nothing: failed, canceled, pending or running | 2026-11 | `workflow-quirks.py` |
-| Webhook `eventFilter` | `null` when the webhook gets every event | 2026-11 | `webhook-quirks.py` |
+| `GET /task-runs/{id}` → `attempts[].results` | `null` on every attempt, even on a completed run whose top-level `results` holds the value | 2026-12-13: a completed `square(7)` run (top-level `[49]`) and a canceled `wait` run | `workflow-quirks.py` |
+| Webhook `eventFilter` | `null` when the webhook gets every event | 2026-12-13: still `null` | `webhook-quirks.py` |
 | `GET /logs/streams/resource` (the whole body) | `null` instead of `[]` when nothing matches | 2026-12-12: still `null` | `stream-quirks.py` |
-| `GET /workflows` (the whole body) | `null` instead of `[]` when the workspace has no workflows | 2026-12-12 | `workflow-quirks.py` |
+| `GET /logs/values` (the whole body) | `null` instead of `[]` when the window has no values | 2026-12-13 | `stream-quirks.py` |
+| `GET /metrics/filters/path` (the whole body) | `null` instead of `[]` for a service with no logs yet | 2026-12-13 | `metrics-quirks.py` |
+| `POST /blueprints/validate` → `plan.services`, `plan.databases`, `plan.keyValue`, `plan.envGroups`, `plan.workflows` | `null` instead of `[]` for each kind the Blueprint creates none of | 2026-12-13: a Blueprint with one service got `null` for the other four | `blueprint-quirks.py` |
+| Deploy `commit` (every deploy endpoint) | `null` on an image-backed service's deploys, beside an `image` object. The spec has it optional but not nullable. | 2026-12-13: every deploy of an nginx image service | `deploy-quirks.py` (marks it `nullable`) |
+| `GET /workflows`, `GET /workflowversions`, `GET /tasks` (the whole body) | `null` instead of `[]` when the workspace has none | 2026-12-12; 2026-12-13: `null` on an empty workspace (`/task-runs`, `/flows`, `/flow-runs` send `[]`) | `workflow-quirks.py` |
 
 For object properties, these patches drop the field from `required` without marking it `nullable`.
 Many generators decode a missing property and an explicit `null` the same way, and that's all these
 need. If your generator or validator tells them apart, also allow `null` for these properties.
 
-`GET /logs/streams/resource` and `GET /workflows` are different: the whole response body can be
-JSON `null`, so `stream-quirks.py` and `workflow-quirks.py` mark the response itself `nullable`.
-Treat a `null` body as an empty list.
+`GET /logs/streams/resource`, `GET /logs/values`, `GET /metrics/filters/path`, `GET /workflows`,
+`GET /workflowversions` and `GET /tasks` are different: the whole response body can be JSON `null`,
+so `stream-quirks.py`, `metrics-quirks.py` and `workflow-quirks.py` mark the response itself
+`nullable`. Treat a `null` body as an empty list.
 
 Since fixed in the spec (checked against `upstream.json` on 2026-12-12): three schemas used to list
 a property in `required` without defining it, so generators silently dropped it.
@@ -94,6 +100,7 @@ values.
 |---|---|---|---|
 | `postgresPlans` (on `postgres.plan` and `postgresDetail.plan`) | `starter_legacy`, and possibly other legacy plan codes | 2026-08: one database on this plan failed a list of 42 | `widen-enums.py` |
 | `postgresVersion` | `"10"` (versions Render no longer offers for new databases) | 2026-08 | `widen-enums.py` |
+| Service event `type` on `GET /services/{id}/events` | `edge_cache_purged`, and every other type `GET /events/{eventId}` lists but the list's enum doesn't (44 values against 69) | 2026-12-13: after a cache purge | `freeform-event-details.py` (gives the list the single event's enum) |
 
 In a language whose decoder rejects unknown enum values (Swift, Rust with serde, Python enums
 constructed from strings), any one of these fails the whole list.
@@ -126,11 +133,11 @@ The general rule (treat response enums as open) covers these and any others.
 
 | Operation | Spec says | API returns | Live | Fix |
 |---|---|---|---|---|
-| `GET /env-groups` | A bare array of `envGroupMeta` | The usual cursor envelope, `[{"cursor", "envGroup": {...}}]`, like every other list | 2026-12-12: still the envelope | `envelope-env-groups.py` |
-| `GET /metrics/bandwidth-sources` | `{data: [...]}` with a labels object and integer timestamps | The same top-level array of series as every other metrics endpoint: `[{labels: [{field, value}], values: [{timestamp, value}], unit}]` | 2026-11 | `metrics-quirks.py` |
-| `POST /services/{id}/headers` | `{"headers": header}` | The bare header object | 2026-08 | **Client code**: read the bare object, or re-read the list |
-| `PATCH /services/{id}/routes/{routeId}` | `{"headers": route}` (the key looks copied from the headers endpoint) | The bare route object | 2026-08 | **Client code**, as above |
-| `PUT /services/{id}/secret-files/{name}` | A secret file | An env-var shape, `{"key", "value"}` | 2026-08 | **Client code**: don't rely on the body; use what you sent |
+| `GET /env-groups` | A bare array of `envGroupMeta` | The usual cursor envelope, `[{"cursor", "envGroup": {...}}]`, like every other list | 2026-12-13: still the envelope | `envelope-env-groups.py` |
+| `GET /metrics/bandwidth-sources` | `{data: [...]}` with a labels object and integer timestamps | The same top-level array of series as every other metrics endpoint: `[{labels: [{field, value}], values: [{timestamp, value}], unit}]` | 2026-12-13: still the array |  `metrics-quirks.py` |
+| `POST /services/{id}/headers` | `{"headers": header}` | The bare header object | 2026-12-13: still bare. A validator can't catch it, because the spec doesn't require `headers` | **Client code**: read the bare object, or re-read the list |
+| `PATCH /services/{id}/routes/{routeId}` | `{"headers": route}` (the key looks copied from the headers endpoint) | The bare route object | 2026-12-13: still bare | **Client code**, as above |
+| `PUT /services/{id}/secret-files/{name}` | A secret file | An env-var shape, `{"key", "value"}` | 2026-12-13: now a secret file, `{name, content}`, so this looks fixed | **Client code** until confirmed again: don't rely on the body; use what you sent |
 | `GET /task-runs/events` (server-sent events) | A small event object | The whole task run, the same shape as `GET /task-runs/{id}` | 2026-11 | **Client code**: decode only `id` and `status` |
 
 `deployWithCursor` marks neither `deploy` nor `cursor` as required, though the API always sends
@@ -145,9 +152,18 @@ error handling the spec documents for that operation.
 | Operation | Spec | API | Live | Fix |
 |---|---|---|---|---|
 | `GET /disks/{diskId}/snapshots` | `201` (on a GET) | `200` | 2026-11 | `disk-quirks.py` |
-| `PUT /services/{id}/secret-files/{name}` | `201` | `200` | 2026-08 | **Client code**: accept any 2xx |
-| `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | 2026-08 | **Client code**: accept any 2xx |
-| `GET /services/{id}/routes` on a service that isn't a static site | `406` | `400` "invalid service type. Only static sites have routes" | 2026-08 | **Client code**: routes and headers exist only on static sites |
+| `PUT /services/{id}/secret-files/{name}` | `201` | `200` | 2026-12-13: still `200` | **Client code**: accept any 2xx |
+| `PUT /build-sources/{id}/secret-files/{name}` | `201` | `200`, like the service endpoint | 2026-12-13 | **Client code**: accept any 2xx |
+| `DELETE /build-sources/{id}` while a service is connected | not documented (`204`, `400`, `401`, `403`, `404`, `429`, `500`) | `409` "cannot delete build source while 1 service(s) are still connected; disconnect them first" | 2026-12-13 | **Client code**: delete or disconnect the services first, or handle a `409` |
+| `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | 2026-12-13: still `200` | **Client code**: accept any 2xx |
+| `POST /services/{id}/cache/purge` | `202` | `200`, empty body | 2026-12-13 | **Client code**: accept any 2xx |
+| `POST /postgres/{id}/credentials` | `202` | `201`, body `{}` | 2026-12-13 | **Client code**: accept any 2xx, and list the credentials to read the new user |
+| `POST /services/{id}/preview` | `200` | `201`, with the new preview's `deployId` and `service` | 2026-12-13 | **Client code**: accept any 2xx |
+| `DELETE /postgres/{id}/credentials/{username}` | `200` | `204`, empty body | 2026-12-13 | **Client code**: accept any 2xx |
+| `GET /services/{id}/routes`, `GET /services/{id}/headers` on a service that isn't a static site | `406` | `400` "invalid service type. Only static sites have routes" | 2026-08 | **Client code**: routes and headers exist only on static sites |
+| `DELETE /environments/{id}` on a project's last environment | a refusal should be a `4xx` | `500 internal server error`. Deleting the project afterwards works and removes the environment. | 2026-12-13 | **Client code**: delete the project instead of its last environment |
+| Most operations, with a key that lacks access | `403` not documented on most operations (e.g. `GET /build-sources`, the Postgres `connection-info`, `credentials`, `export` and `query/*` endpoints) | `403` | 2026-12-13 | **Client code**: treat `403` as a permissions error on any operation |
+| `GET /metrics-stream/{ownerId}`, `PUT /metrics-stream/{ownerId}`, `DELETE /metrics-stream/{ownerId}`, `GET /metrics/cpu`, `GET /metrics/cpu-limit`, `GET /metrics/cpu-target`, `GET /metrics/memory`, `GET /metrics/memory-limit`, `GET /metrics/memory-target`, `GET /metrics/http-requests`, `GET /metrics/http-latency`, `GET /metrics/bandwidth`, `GET /metrics/bandwidth-sources`, `GET /metrics/disk-usage`, `GET /metrics/disk-capacity`, `GET /metrics/instance-count`, `GET /metrics/active-connections`, `GET /metrics/postgres-load`, `GET /metrics/replication-lag`, `GET /metrics/postgres-replication-slot-lag`, `GET /metrics/postgres-replication-slot-retained-wal`, `GET /metrics/postgres-replication-slot-active`, `GET /metrics/postgres-database-size`, `GET /metrics/postgres-transaction-id-exhaustion`, `GET /metrics/postgres-transaction-id-exhaustion-limit`, `GET /metrics/filters/application`, `GET /metrics/filters/http`, `GET /metrics/filters/path`, `GET /metrics/task-runs-queued`, `GET /metrics/task-runs-completed` | `429` not documented on these 30 operations, the metrics, metrics filter and metrics stream endpoints; every other operation documents it | `429` when rate-limited | 2026-12-13: `GET /metrics/memory-limit`, once, during a read-only crawl; the retry got `200` | **Client code**: treat `429` as rate limiting on any operation, wait and retry |
 | `GET /services/{id}/instances` on a cron job | not documented (`200`, `401`, `404`, `429`, `500`, `503`) | `400` "cannot list instances for cronjobs" | 2026-12-12 | **Client code**: don't list instances for cron jobs, or handle a `400` |
 
 Since fixed in the spec: `POST /environments/{id}/resources` used to be documented as `200` while
@@ -168,6 +184,8 @@ successes, `201` for a new deploy and `202` when there's nothing to build, so ha
 | `GET /metrics/bandwidth` | Declares no `resolutionSeconds`, and sending one is a `400`. Render picks the buckets, so an hour can come back as a single point. | 2026-08 | Spec is right; don't send it |
 | `GET /metrics/active-connections` | Takes no `service` parameter. It's a datastore metric. | 2026-08 | Spec is right |
 | `GET /logs` | `startTime` more than 30 days ago gets `400` | 2026-12-12 | Not in the spec; clamp the window |
+| `GET /logs`, `GET /logs/values` | `resource` is optional in the spec, but a request with only `ownerId` gets `400 must specify at least one resource in filters` | 2026-12-13 | **Client code**: always send at least one `resource` |
+| `GET /metrics/http-latency` | `quantile` is optional in the spec, but a request without it gets `400 required parameter [quantile] not present`. With one, the `200` body matches the spec | 2026-12-13 | **Client code**: always send a `quantile` |
 
 ## G. Unions without a discriminator
 

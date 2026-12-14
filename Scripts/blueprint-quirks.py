@@ -13,6 +13,11 @@ Covers `blueprintWithCursor.blueprint.status` (GET /blueprints), `syncWithCursor
 (GET /blueprints/{id}/syncs), and `status` and `resources[].type` in the inline responses of
 GET and PATCH /blueprints/{id}.
 
+It also marks the lists in POST /blueprints/validate's `plan` (`services`, `databases`,
+`keyValue`, `envGroups`, `workflows`) `nullable`. Render sends `null`, not `[]`, for each kind the
+Blueprint creates none of. Seen live on 2026-12-13: a Blueprint with one service got `null` for the
+other four.
+
 Runs after flatten-path-refs.py in patch.sh. Idempotent.
 """
 import json
@@ -59,6 +64,18 @@ def main():
         resources = prop(response, "resources")
         if method == "get" or resources is not None:
             free_text(prop(resources.get("items") if resources else None, "type"), f"{where} resources[].type")
+
+    try:
+        plan = spec["paths"]["/blueprints/validate"]["post"]["responses"]["200"]["content"][
+            "application/json"]["schema"]["properties"]["plan"]["properties"]
+    except KeyError:
+        print("  warn: POST /blueprints/validate plan not found, spec may have changed", file=sys.stderr)
+    else:
+        for key in ("services", "databases", "keyValue", "envGroups", "workflows"):
+            if plan.get(key, {}).get("type") == "array":
+                plan[key]["nullable"] = True
+            else:
+                print(f"  warn: plan.{key} is no longer an array", file=sys.stderr)
 
     with open(path, "w") as f:
         json.dump(spec, f, indent=2)

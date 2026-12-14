@@ -27,6 +27,7 @@ gets the same fixes. It's the shared input for:
 | `Scripts/patch.sh` | Applies the patches, in order, to a spec file. |
 | `Scripts/update.sh` | Downloads the live spec into `upstream.json` and rebuilds `openapi.json`. |
 | `Scripts/check.sh` | Confirms `openapi.json` and `openapi-rust.json` are exactly what the scripts produce, and that the patches are idempotent. |
+| `conformance/` | Calls the live API and reports which patches are still needed, what's drifted, and what breaks the official SDK. See its README. |
 
 ## Using it
 
@@ -77,6 +78,8 @@ removed since the previous release.
 [`docs/api-accommodations.md`](docs/api-accommodations.md) lists every known difference between
 the spec and the live API, language-neutrally: what each patch fixes, and what a client still has to
 handle in code because it isn't patched yet or OpenAPI can't fully express it.
+[`docs/conformance-findings.md`](docs/conformance-findings.md) is a dated snapshot of what the
+conformance harness found against the live API, including where the official Python SDK fails.
 
 Most patches were found while building render-swift, so their docstrings mention Swift's generator.
 The underlying mismatches are in Render's API and affect any strict decoder.

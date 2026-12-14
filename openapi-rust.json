@@ -11448,7 +11448,8 @@
                   "items": {
                     "type": "string",
                     "example": "/user/*"
-                  }
+                  },
+                  "nullable": true
                 }
               }
             }
@@ -19501,7 +19502,8 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/workflowVersionWithCursor"
-                  }
+                  },
+                  "nullable": true
                 }
               }
             }
@@ -19778,7 +19780,8 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/taskWithCursor"
-                  }
+                  },
+                  "nullable": true
                 }
               }
             }
@@ -20353,7 +20356,8 @@
                           },
                           "results": {
                             "type": "array",
-                            "items": {}
+                            "items": {},
+                            "nullable": true
                           }
                         }
                       }
@@ -26361,7 +26365,38 @@
             "zero_downtime_redeploy_ended",
             "zero_downtime_redeploy_started",
             "auto_deploy_disabled",
-            "auto_deploy_enabled"
+            "auto_deploy_enabled",
+            "edge_cache_enabled",
+            "edge_cache_disabled",
+            "edge_cache_purged",
+            "workflow_version_ended",
+            "postgres_available",
+            "postgres_backup_completed",
+            "postgres_backup_failed",
+            "postgres_backup_started",
+            "postgres_cluster_leader_changed",
+            "postgres_connection_pool_changed",
+            "postgres_connection_pool_enabled_changed",
+            "postgres_created",
+            "postgres_disk_size_changed",
+            "postgres_disk_autoscaling_enabled_changed",
+            "postgres_ha_status_changed",
+            "postgres_restarted",
+            "postgres_unavailable",
+            "postgres_upgrade_failed",
+            "postgres_upgrade_started",
+            "postgres_upgrade_succeeded",
+            "postgres_restore_failed",
+            "postgres_restore_succeeded",
+            "postgres_read_replicas_changed",
+            "postgres_pitr_checkpoint_started",
+            "postgres_pitr_checkpoint_failed",
+            "postgres_pitr_checkpoint_completed",
+            "postgres_read_replica_stale",
+            "postgres_wal_archive_failed",
+            "key_value_available",
+            "key_value_config_restart",
+            "key_value_unhealthy"
           ]
         }
       }
@@ -29188,7 +29223,8 @@
                 "type": "string",
                 "format": "date-time"
               }
-            }
+            },
+            "nullable": true
           },
           "image": {
             "description": "Image information used when creating the deploy. Not present for Git-backed deploys",
@@ -32230,7 +32266,38 @@
                   "zero_downtime_redeploy_ended",
                   "zero_downtime_redeploy_started",
                   "auto_deploy_disabled",
-                  "auto_deploy_enabled"
+                  "auto_deploy_enabled",
+                  "edge_cache_enabled",
+                  "edge_cache_disabled",
+                  "edge_cache_purged",
+                  "workflow_version_ended",
+                  "postgres_available",
+                  "postgres_backup_completed",
+                  "postgres_backup_failed",
+                  "postgres_backup_started",
+                  "postgres_cluster_leader_changed",
+                  "postgres_connection_pool_changed",
+                  "postgres_connection_pool_enabled_changed",
+                  "postgres_created",
+                  "postgres_disk_size_changed",
+                  "postgres_disk_autoscaling_enabled_changed",
+                  "postgres_ha_status_changed",
+                  "postgres_restarted",
+                  "postgres_unavailable",
+                  "postgres_upgrade_failed",
+                  "postgres_upgrade_started",
+                  "postgres_upgrade_succeeded",
+                  "postgres_restore_failed",
+                  "postgres_restore_succeeded",
+                  "postgres_read_replicas_changed",
+                  "postgres_pitr_checkpoint_started",
+                  "postgres_pitr_checkpoint_failed",
+                  "postgres_pitr_checkpoint_completed",
+                  "postgres_read_replica_stale",
+                  "postgres_wal_archive_failed",
+                  "key_value_available",
+                  "key_value_config_restart",
+                  "key_value_unhealthy"
                 ]
               },
               "details": {
@@ -33089,7 +33156,8 @@
               "type": "array",
               "items": {
                 "type": "string"
-              }
+              },
+              "nullable": true
             }
           }
         }
