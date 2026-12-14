@@ -73,7 +73,7 @@ def _iso(dt: datetime) -> str:
 def test_postgres_guard(tmp_path, method, path, body, paid, failover, allowed):
     led = lib.Ledger(tmp_path / "l.jsonl")
     led.add(MINE, "postgres", f"/postgres/{MINE}", "x")
-    kw = dict(paid=paid, failover=failover, kept={KEPT})
+    kw = dict(paid=paid, failover=failover, kept={KEPT}, run_id=RUN)
     if allowed:
         lib.check_write(method, path, body, OWN, led, **kw)
     else:
@@ -185,19 +185,22 @@ class PgRender:
 
 def kept_db(**over) -> dict:
     return {"id": KEPT, "name": lib.KEPT_NAME, "owner": {"id": OWN}, "plan": lib.POSTGRES_PAID_PLAN,
-            "version": "17", "status": "available", "highAvailabilityEnabled": False} | over
+            "version": "17", "status": "available", "highAvailabilityEnabled": False, "region": "oregon",
+            "diskSizeGB": 1, "diskAutoscalingEnabled": False} | over
 
 
 @pytest.fixture
 def pg_client(tmp_path, monkeypatch):
     clock = iter(range(0, 10**7, 5))
     monkeypatch.setattr(scenarios.time, "time", lambda: next(clock))
+    monkeypatch.setattr(scenarios.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(scenarios.time, "sleep", lambda s: None)
 
     def make(fake: PgRender, failover=False, scenario="postgres_kept") -> lib.Client:
         c = client(tmp_path, FakeRender({}))
         c._http = httpx.Client(base_url=lib.DEFAULT_BASE_URL, transport=httpx.MockTransport(fake.handle))
         c.paid, c.failover = True, failover
+        c.run_id = RUN
         c.teardown = {}
         c.scenario = scenario
         return c
@@ -248,8 +251,9 @@ def test_restore_time_is_the_earliest_point():
     at = postgres_kept._restore_time
     assert at({"startsAt": "2026-12-14T11:59:00Z"}, now) == datetime(2026, 12, 14, 11, 59, tzinfo=timezone.utc)
     assert at({"startsAt": "2026-12-13T00:00:00Z"}, now) == datetime(2026, 12, 13, tzinfo=timezone.utc)
-    # Fractions of a second round up, so the second sent is never before the window.
-    assert at({"startsAt": "2026-12-14T11:59:00.25Z"}, now) == datetime(2026, 12, 14, 11, 59, 1, tzinfo=timezone.utc)
+    # A fraction is kept, not rounded up past a window that's a single point; an offset becomes UTC.
+    assert at({"startsAt": "2026-12-14T11:59:00.25Z"}, now) == datetime(2026, 12, 14, 11, 59, 0, 250000, tzinfo=timezone.utc)
+    assert at({"startsAt": "2026-12-14T13:59:00+02:00"}, now).tzinfo == timezone.utc
     for bad in ({}, {"startsAt": None}, {"startsAt": "soon"}, {"startsAt": "2026-12-14T11:59:00"},
                 {"startsAt": "2026-12-14T12:01:00Z"}):
         assert at(bad, now) is None, bad
@@ -439,3 +443,171 @@ def test_only_failover_needs_the_flag(tmp_path, monkeypatch):
 def test_failover_is_not_part_of_a_plain_paid_run():
     assert "postgres_failover" not in scenarios.PAID_ORDER + scenarios.ORDER
     assert "postgres_kept" in scenarios.PAID_ORDER
+
+
+# ---------------------------------------------------------------------------------------- PR #11 review
+
+class Clock:
+    """Time that moves only when the code sleeps, so a test can see when each request starts."""
+
+    def __init__(self, monkeypatch):
+        self.t = 0.0
+        monkeypatch.setattr(scenarios.time, "time", lambda: self.t)
+        monkeypatch.setattr(scenarios.time, "monotonic", lambda: self.t)
+        monkeypatch.setattr(scenarios.time, "sleep", self.sleep)
+
+    def sleep(self, s):
+        assert s >= 0
+        self.t += s
+
+
+@pytest.mark.parametrize("over", [
+    {"diskSizeGB": 2}, {"diskSizeGB": None}, {"diskSizeGB": True}, {"diskSizeGB": "1"},
+    {"diskAutoscalingEnabled": True}, {"diskAutoscalingEnabled": None}, {"region": "frankfurt"},
+])
+def test_a_kept_database_outside_the_cost_limits_is_left_alone(pg_client, over):
+    # A recovery copies the disk, so a bigger or autoscaling one would make a billed copy past the limits.
+    fake = PgRender([kept_db(**over)], recovery={"recoveryStatus": "AVAILABLE", "startsAt": "2026-01-01T00:00:00Z"})
+    c = pg_client(fake)
+    with pytest.raises(RuntimeError, match="isn't the kept database"):
+        postgres_kept.run(c, RUN)
+    assert not fake.writes() and not c.kept
+
+
+def test_a_kept_database_missing_its_disk_fields_is_left_alone(pg_client):
+    db = {k: v for k, v in kept_db().items() if k not in ("diskSizeGB", "diskAutoscalingEnabled")}
+    fake = PgRender([db])
+    with pytest.raises(RuntimeError, match="isn't the kept database"):
+        postgres_kept.run(pg_client(fake), RUN)
+    assert not fake.writes()
+
+
+def test_a_refused_recovery_with_an_error_id_deletes_nothing(pg_client):
+    # Render's error schema has an `id` of its own; it isn't a database to delete.
+    fake = PgRender([kept_db(), kept_db(id="dpg-otherotherotherother-a", name="someone-else")],
+                    recovery={"recoveryStatus": "AVAILABLE", "startsAt": "2026-01-01T00:00:00Z"},
+                    refuse={("POST", "recovery"): (400, {"id": "dpg-otherotherotherother-a", "message": "no"})})
+    c = pg_client(fake)
+    with pytest.raises(RuntimeError, match="400"):
+        postgres_kept.run(c, RUN)
+    teardown(c)
+    assert not c.ledger.ids
+    assert "dpg-otherotherotherother-a" in fake.dbs
+    assert not [p for m, p, _ in fake.calls if m == "DELETE"]
+
+
+@pytest.mark.parametrize("answer", [
+    {"id": "dpg-otherotherotherother-a", "name": "someone-else"},
+    {"id": "not-a-database", "name": None},
+    {"id": KEPT, "name": lib.KEPT_NAME},
+])
+def test_a_recovery_answer_that_is_not_the_copy_deletes_nothing(pg_client, answer):
+    fake = PgRender([kept_db(), kept_db(id="dpg-otherotherotherother-a", name="someone-else")],
+                    recovery={"recoveryStatus": "AVAILABLE", "startsAt": "2026-01-01T00:00:00Z"},
+                    refuse={("POST", "recovery"): (200, answer)})
+    c = pg_client(fake)
+    with pytest.raises(RuntimeError, match="isn't a new database named"):
+        postgres_kept.run(c, RUN)
+    teardown(c)
+    assert not c.ledger.ids
+    assert not [p for m, p, _ in fake.calls if m == "DELETE"]
+
+
+@pytest.mark.parametrize("listed", [
+    {"url": "https://signed.example/secret-dump"},
+    [{"id": 7, "url": "https://signed.example/secret-dump"}],
+])
+def test_a_malformed_export_list_does_not_leak_the_link(pg_client, listed):
+    fake = PgRender([kept_db()], refuse={("GET", "export"): (200, listed)})
+    with pytest.raises(RuntimeError) as err:
+        postgres_kept.run(pg_client(fake), RUN)
+    assert "signed.example" not in str(err.value)
+    assert "expected a list of exports" in str(err.value)
+
+
+def test_a_start_with_an_offset_is_sent_in_utc(pg_client):
+    # 23:00 at -05:00 is 04:00 the next day in UTC; relabelling it Z would ask for five hours earlier.
+    fake = PgRender([kept_db()], recovery={"recoveryStatus": "AVAILABLE", "startsAt": "2026-01-01T23:00:00-05:00"},
+                    latest="2026-01-02T04:00:00Z")
+    c = pg_client(fake)
+    postgres_kept.run(c, RUN)
+    sent = [b for m, p, b in fake.calls if m == "POST" and p.endswith("/recovery")]
+    assert sent[0]["restoreTime"] == "2026-01-02T04:00:00Z"
+    teardown(c)
+
+
+def test_a_fractional_one_point_window_is_kept_exact(pg_client):
+    # Rounding 00.25 up to 01 would step past a window that's a single point.
+    fake = PgRender([kept_db()], recovery={"recoveryStatus": "AVAILABLE", "startsAt": "2026-01-01T11:59:00.25Z"})
+    c = pg_client(fake)
+    postgres_kept.run(c, RUN)
+    sent = [b for m, p, b in fake.calls if m == "POST" and p.endswith("/recovery")]
+    assert sent[0]["restoreTime"] == "2026-01-01T11:59:00.250000Z"
+    assert len(c.ledger.ids) == 1
+    teardown(c)
+
+
+def test_an_export_listed_only_after_the_deadline_fails(pg_client, monkeypatch):
+    monkeypatch.setattr(postgres_kept, "EXPORT_TIMEOUT", 60)
+    clock = Clock(monkeypatch)
+    fake = PgRender([kept_db()])
+    fake.export_never = True
+    reads = []
+    handle = fake.handle
+
+    def late(req):
+        if req.method == "GET" and req.url.path.endswith("/export"):
+            reads.append(clock.t)
+            fake.export_never = clock.t <= 60  # listed only once the deadline has passed
+        return handle(req)
+    fake.handle = late
+    with pytest.raises(RuntimeError, match="no new export"):
+        postgres_kept.run(pg_client(fake), RUN)
+    assert reads and max(reads) <= 60
+
+
+def test_failover_sends_nothing_after_its_deadline(pg_client, monkeypatch):
+    monkeypatch.setattr(postgres_failover, "FAILOVER_RETRY", 100)
+    monkeypatch.setattr(postgres_failover, "FAILOVER_EVERY", 60)
+    fake = PgRender(refuse={("POST", "failover"): (500, {"message": "internal server error"})})
+    clock = Clock(monkeypatch)
+    sent = []
+    handle = fake.handle
+
+    def timed(req):
+        if req.method == "POST" and req.url.path.endswith("/failover"):
+            sent.append(clock.t)
+        return handle(req)
+    fake.handle = timed
+    c = pg_client(fake, failover=True, scenario="postgres_failover")
+    with pytest.raises(RuntimeError, match="500"):
+        postgres_failover.run(c, RUN)
+    start = sent[0]
+    assert len(sent) >= 2 and all(t - start <= 100 for t in sent), sent
+    teardown(c)
+    assert not fake.dbs
+
+
+@pytest.mark.parametrize("body,run_id", [
+    (PITR | {"restoreName": scenarios.name("20261214-000000-beef", "pg-pitr")}, RUN),
+    (PITR | {"restoreName": scenarios.name(RUN, "pg")}, RUN),
+    (PITR | {"restoreName": "conformance-anything"}, RUN),
+    (PITR, None),
+    (PITR | {"restoreTime": "2026-12-14T00:00:00"}, RUN),
+    (PITR | {"restoreTime": "yesterday"}, RUN),
+    (PITR | {"restoreTime": 1765670400}, RUN),
+    ({k: v for k, v in PITR.items() if k != "restoreTime"}, RUN),
+])
+def test_a_recovery_must_be_named_for_this_run_at_a_real_time(tmp_path, body, run_id):
+    led = lib.Ledger(tmp_path / "ledger.jsonl")
+    with pytest.raises(lib.GuardError):
+        lib.check_write("post", f"/postgres/{KEPT}/recovery", body, OWN, led, paid=True, kept={KEPT}, run_id=run_id)
+
+
+def test_paid_help_names_the_monthly_database(capsys, monkeypatch):
+    import record
+    monkeypatch.setattr(sys, "argv", ["record.py", "--help"])
+    with pytest.raises(SystemExit):
+        record.main()
+    out = " ".join(capsys.readouterr().out.split())
+    assert lib.KEPT_NAME in out and "every month" in out

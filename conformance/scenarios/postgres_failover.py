@@ -33,16 +33,19 @@ FAILOVER_EVERY = 60
 def _failover(c, base: str) -> None:
     """The failover is what this scenario exists for, so a refused one fails it. A `500` is retried
     for FAILOVER_RETRY seconds: Render answers that when it's asked straight after the database
-    becomes available, before its standby is ready, and the API doesn't show the standby."""
-    deadline = time.time() + FAILOVER_RETRY
+    becomes available, before its standby is ready, and the API doesn't show the standby. No
+    request starts after the deadline, and the last wait is cut to fit."""
+    deadline = time.monotonic() + FAILOVER_RETRY
     while True:
         resp = c.request("post", f"{base}/failover")
         if resp.status_code < 300:
             return
-        if resp.status_code != 500 or time.time() > deadline:
-            raise RuntimeError(f"POST {base}/failover -> {resp.status_code}: {error_message(resp)}")
-        print(f"    failover -> 500; the standby may not be ready, trying again in {FAILOVER_EVERY}s")
-        time.sleep(FAILOVER_EVERY)
+        failed = RuntimeError(f"POST {base}/failover -> {resp.status_code}: {error_message(resp)}")
+        left = deadline - time.monotonic()
+        if resp.status_code != 500 or left <= 0:
+            raise failed
+        print(f"    failover -> 500; the standby may not be ready, trying again in {min(FAILOVER_EVERY, left):.0f}s")
+        time.sleep(min(FAILOVER_EVERY, left))
 
 
 def run(c, run_id):

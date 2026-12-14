@@ -264,7 +264,7 @@ def test_resource_named_after_preflight_survives_the_run(tmp_path, monkeypatch):
             fake.state[SRV] = dict(kind="service", name=PREFIX + "srv", ownerId=OWN)
 
     monkeypatch.setattr(record, "OUT", tmp_path / "out")
-    monkeypatch.setattr(record, "make_client", lambda run_dir, reader=False: c)
+    monkeypatch.setattr(record, "make_client", lambda run_dir, reader=False, run_id=None: c)
     monkeypatch.setattr(record, "verify_owner", lambda c: {"name": "conformance"})
     monkeypatch.setattr(record.importlib, "import_module", lambda m: Other)
     monkeypatch.setattr(sys, "argv", ["record.py", "--run-id", RUN, "--only", "webhooks", "--no-crawl"])
@@ -304,7 +304,7 @@ def test_record_refuses_a_run_id_whose_names_are_taken(tmp_path, monkeypatch):
     c.writes_allowed = False
     writes = []
     monkeypatch.setattr(record, "OUT", tmp_path / "out")
-    monkeypatch.setattr(record, "make_client", lambda run_dir, reader=False: c)
+    monkeypatch.setattr(record, "make_client", lambda run_dir, reader=False, run_id=None: c)
     monkeypatch.setattr(record, "verify_owner", lambda c: {"name": "conformance"})
     monkeypatch.setattr(record.importlib, "import_module", lambda m: writes.append(m))
     monkeypatch.setattr(sys, "argv", ["record.py", "--run-id", RUN, "--only", "webhooks", "--no-crawl"])

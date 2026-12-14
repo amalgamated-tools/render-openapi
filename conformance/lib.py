@@ -211,6 +211,17 @@ POSTGRES_HA_PLAN = "pro_4gb"
 MAX_POSTGRES_DISK_GB = 1
 # The only fields a point-in-time recovery may send: no Datadog key or other settings for the copy.
 RECOVERY_FIELDS = frozenset({"restoreName", "restoreTime"})
+# A recovery's copy is named NAME_PREFIX + run ID + "-" + this (scenarios.name(run_id, "pg-pitr")).
+RECOVERY_SUFFIX = "pg-pitr"
+
+
+def _aware_time(ts: Any) -> bool:
+    if not isinstance(ts, str):
+        return False
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00")).tzinfo is not None
+    except ValueError:
+        return False
 
 # With --paid (Client.paid), services may also use this plan, the cheapest paid one. Every run,
 # paid or not, is held to these limits so a typo can't scale up a bill.
@@ -327,7 +338,8 @@ def _ids_in(src: Any) -> list[tuple[str, str]]:
 
 def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, params: dict | None = None,
                 paid: bool = False, kept: frozenset[str] | set[str] = frozenset(),
-                member: str | None = None, remove_member: bool = False, failover: bool = False) -> None:
+                member: str | None = None, remove_member: bool = False, failover: bool = False,
+                run_id: str | None = None) -> None:
     """Refuse any write that could touch something other than this run's own resources, or that
     could cost more than a free plan (or, with `paid`, the `starter` plan within the limits above).
     `kept` resources (KEPT_NAME) may only get the writes in KEPT_WRITES."""
@@ -401,15 +413,18 @@ def check_write(method: str, path: str, body: Any, owner: str, ledger: Ledger, p
             raise GuardError(f"POST {path}: create body has no ownerId")
         _check_cost(method, path, segs, body, paid)
     if segs[0] == "postgres":
-        _check_postgres(method, path, segs, body, paid, failover)
+        _check_postgres(method, path, segs, body, paid, failover, run_id)
     if method == "post" and len(segs) == 3 and segs[0] == "postgres" and segs[2] == "failover" and not failover:
         raise GuardError(f"POST {path}: a failover needs --failover")
 
 
-def _check_postgres(method: str, path: str, segs: list[str], body: Any, paid: bool, failover: bool) -> None:
+def _check_postgres(method: str, path: str, segs: list[str], body: Any, paid: bool, failover: bool,
+                    run_id: str | None = None) -> None:
     """A paid database: only the plans above, with their flags, a named disk within
     MAX_POSTGRES_DISK_GB, high availability only on POSTGRES_HA_PLAN with --failover, and no read
-    replicas or disk autoscaling. A recovery bills a new database, so it needs --paid too."""
+    replicas or disk autoscaling. A recovery bills a new database, so it needs --paid too, and it
+    must be named for this run (RECOVERY_SUFFIX): if its response is lost, the sweep finds it by
+    that name."""
     where = f"{method.upper()} {path}"
     body = body if isinstance(body, dict) else {}
     if method == "post" and len(segs) == 3 and segs[2] == "recovery":
@@ -419,8 +434,11 @@ def _check_postgres(method: str, path: str, segs: list[str], body: Any, paid: bo
         if extra:
             raise GuardError(f"{where}: field(s) {', '.join(sorted(extra))} not allowed on a recovery")
         restore = body.get("restoreName")
-        if not isinstance(restore, str) or not restore.startswith(NAME_PREFIX) or restore == KEPT_NAME:
-            raise GuardError(f"{where}: restoreName must be one of this harness's run names, not {restore!r}")
+        want = f"{NAME_PREFIX}{run_id}-{RECOVERY_SUFFIX}" if run_id else None
+        if want is None or restore != want:
+            raise GuardError(f"{where}: restoreName must be this run's {want!r}, not {restore!r}")
+        if not _aware_time(body.get("restoreTime")):
+            raise GuardError(f"{where}: restoreTime must be a date-time with an offset, not {body.get('restoreTime')!r}")
         return
     if not (method == "post" and len(segs) == 1) and not (method == "patch" and len(segs) == 2):
         return
@@ -639,6 +657,7 @@ class Client:
     member: str | None = None  # RENDER_CONFORMANCE_MEMBER: the one workspace member a run may change
     remove_member: bool = False  # --remove-member: the member may also be removed
     failover: bool = False  # --failover: a high-availability Postgres may be created and failed over
+    run_id: str | None = None  # this run's ID; a Postgres recovery must be named for it
     _http: httpx.Client = field(init=False)
     ws_connect: Any = None  # websockets.sync.client.connect; tests pass a fake
 
@@ -668,7 +687,7 @@ class Client:
                 raise GuardError(f"{method.upper()} {path}: writes are off (owner check failed or --reads-only)")
             check_write(method, path, json_body if form is None else form, self.owner, self.ledger, params,
                         paid=self.paid, kept=self.kept, member=self.member, remove_member=self.remove_member,
-                        failover=self.failover)
+                        failover=self.failover, run_id=self.run_id)
         sent = json_body
         if form is not None or files is not None:
             sent = dict(form or {}) | {k: f"<file {v[0]}>" for k, v in (files or {}).items()}
@@ -958,7 +977,8 @@ def verify_owner(client: Client) -> dict:
     return match[0]
 
 
-def make_client(run_dir: Path, spec_path: Path = ROOT / "openapi.json", reader: bool = False) -> Client:
+def make_client(run_dir: Path, spec_path: Path = ROOT / "openapi.json", reader: bool = False,
+                run_id: str | None = None) -> Client:
     """reader=True uses the read-only workspace's key and ID (RENDER_READ_API_KEY, RENDER_READ_OWNER)."""
     if reader:
         key = os.environ.get("RENDER_READ_API_KEY") or die("set RENDER_READ_API_KEY")
@@ -970,4 +990,5 @@ def make_client(run_dir: Path, spec_path: Path = ROOT / "openapi.json", reader: 
     return Client(api_key=key, owner=owner, run_dir=run_dir, spec=Spec(spec_path),
                   ledger=Ledger(run_dir / "ledger.jsonl"),
                   base_url=os.environ.get("RENDER_API_BASE_URL", DEFAULT_BASE_URL),
-                  member=None if reader else os.environ.get("RENDER_CONFORMANCE_MEMBER") or None)
+                  member=None if reader else os.environ.get("RENDER_CONFORMANCE_MEMBER") or None,
+                  run_id=run_id)

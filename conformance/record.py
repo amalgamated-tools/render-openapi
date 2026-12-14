@@ -37,7 +37,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib import (  # noqa: E402
-    OUT, Client, GuardError, ListError, check_member, die, make_client, now_iso, reserve_run_dir, unwrap, verify_owner,
+    KEPT_NAME, OUT, POSTGRES_HA_PLAN, POSTGRES_PAID_PLAN, Client, GuardError, ListError, check_member, die, make_client,
+    now_iso, reserve_run_dir, unwrap, verify_owner,
 )
 from scenarios import FAILOVER_ORDER, ORDER, PAID_ORDER, SUFFIXES, name, run_id_problem, run_teardown  # noqa: E402
 import sweep  # noqa: E402
@@ -314,8 +315,10 @@ def main() -> int:
     ap.add_argument("--only", action="append", help="run only these scenarios")
     ap.add_argument("--no-crawl", action="store_true")
     ap.add_argument("--paid", action="store_true",
-                    help=f"also run the paid scenarios ({', '.join(PAID_ORDER)}), which use the starter plan; "
-                         "they bill for their minutes")
+                    help=f"also run the paid scenarios ({', '.join(PAID_ORDER)}). Most use the starter plan "
+                         "and bill for their minutes, but postgres_kept keeps a "
+                         f"{POSTGRES_PAID_PLAN} Postgres named {KEPT_NAME} that is billed every month "
+                         "until you delete it in the dashboard")
     ap.add_argument("--reader", action="store_true",
                     help="crawl the read-only workspace (RENDER_READ_API_KEY, RENDER_READ_OWNER); implies --reads-only")
     ap.add_argument("--run-id", help="name of the output folder (default: the UTC time and a random tail)")
@@ -324,7 +327,7 @@ def main() -> int:
                          "it can only come back by a new invite from the dashboard")
     ap.add_argument("--failover", action="store_true",
                     help=f"also run {', '.join(FAILOVER_ORDER)}: a high-availability Postgres on "
-                         "lib.POSTGRES_HA_PLAN, created, failed over and deleted; needs --paid")
+                         f"{POSTGRES_HA_PLAN}, created, failed over and deleted; needs --paid")
     args = ap.parse_args()
     if args.failover and (args.reads_only or args.reader or not args.paid):
         die("--failover needs --paid, and can't be used with --reads-only or --reader")
@@ -341,7 +344,7 @@ def main() -> int:
     # A reused ID would share a ledger and resource names with the earlier run, and the sweep would
     # treat that run's leftovers as this one's; reserving the folder atomically rules that out.
     reserve_run_dir(run_dir, {"runId": run_id, "started": now_iso(), "readsOnly": args.reads_only})
-    c = make_client(run_dir, reader=args.reader)
+    c = make_client(run_dir, reader=args.reader, run_id=run_id)
     unknown = sorted(set(args.only or ()) - set(ORDER) - set(PAID_ORDER) - set(FAILOVER_ORDER))
     if unknown:
         die(f"no such scenario: {', '.join(unknown)}")

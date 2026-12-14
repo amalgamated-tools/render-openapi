@@ -126,9 +126,11 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    which can lag well behind the present, so `startsAt` is the only time sure to be accepted. It
    waits for the copy to be available, and deletes it at teardown. Then it waits for the export to
    be listed. The guard allows only export and recovery on the kept database, and a recovery body
-   with only a run name and a time. Recorded exports keep their shape, but not their `url`, a
-   signed link to the dump. A run stops without writing if the list fails, or if the database
-   named `conformance-kept` isn't the one this scenario creates. To remove it, delete
+   with only this run's `pg-pitr` name and a time with an offset. Recorded exports keep their
+   shape, but not their `url`, a signed link to the dump. A run stops without writing if the list
+   fails, or if the database named `conformance-kept` isn't the one this scenario creates: the
+   plan, version, region and owner above, no high availability or read replicas, and a 1 GB disk
+   with autoscaling off, since a recovery copies the disk. To remove it, delete
    `conformance-kept` in the dashboard.
 
    With `--paid --failover` (`mise run conformance -- --paid --failover`), `postgres_failover`
@@ -221,7 +223,7 @@ Every write goes through `lib.check_write`, which refuses:
   other than a static site that doesn't name its plan
 - on Postgres: a paid create without `diskSizeGB`, high availability except on `pro_4gb` with
   `--failover`, read replicas, disk autoscaling, a failover without `--failover`, and a recovery
-  without `--paid` or with anything but a run name and a time
+  without `--paid` or with anything but this run's `pg-pitr` name and a time with an offset
 - more than 2 instances (`numInstances`, autoscaling `max`), a disk over 1 GB, or a job `planId`,
   on any run
 

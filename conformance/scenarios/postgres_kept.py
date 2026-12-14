@@ -18,9 +18,9 @@ To remove the kept database for good, delete `conformance-kept` in the dashboard
 from __future__ import annotations
 
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
-from lib import KEPT_NAME, MAX_POSTGRES_DISK_GB, POSTGRES_PAID_PLAN, ListError
+from lib import KEPT_NAME, MAX_POSTGRES_DISK_GB, POSTGRES_PAID_PLAN, ListError, error_message
 
 from . import delete, name, wait_for
 
@@ -48,11 +48,18 @@ def _find(c) -> dict | None:
     pg = found[0]
     owner = (pg.get("owner") or {}).get("id") if isinstance(pg.get("owner"), dict) else None
     # A name alone isn't enough: it must also be the database this scenario creates, so a different
-    # one that happens to share the name is left alone.
+    # one that happens to share the name is left alone. A recovery copies the disk, which a recovery
+    # body can't shrink, so a bigger or autoscaling disk would make a billed copy outside the guard's
+    # limits: a missing or malformed disk field counts as a mismatch too.
+    size = pg.get("diskSizeGB")
     if (owner != c.owner or pg.get("plan") != POSTGRES_PAID_PLAN or pg.get("version") != VERSION
-            or pg.get("highAvailabilityEnabled") or pg.get("readReplicas")):
+            or pg.get("region") != REGION or pg.get("highAvailabilityEnabled") or pg.get("readReplicas")
+            or type(size) is not int or size != MAX_POSTGRES_DISK_GB
+            or pg.get("diskAutoscalingEnabled") is not False):
         raise RuntimeError(f"{pg['id']} is named {KEPT_NAME} but isn't the kept database this scenario "
-                           f"creates (plan {pg.get('plan')!r}, version {pg.get('version')!r}); rename or delete it by hand")
+                           f"creates (plan {pg.get('plan')!r}, version {pg.get('version')!r}, region "
+                           f"{pg.get('region')!r}, diskSizeGB {size!r}, diskAutoscalingEnabled "
+                           f"{pg.get('diskAutoscalingEnabled')!r}); rename or delete it by hand")
     return pg
 
 
@@ -72,7 +79,9 @@ def _exports(c, pid: str) -> set[str]:
     if listed is None:
         return set()
     if not isinstance(listed, list) or not all(isinstance(e, dict) and isinstance(e.get("id"), str) for e in listed):
-        raise RuntimeError(f"GET /postgres/{pid}/export: not a list of exports: {listed!r:.200}")
+        # Not the body: an export carries a signed link to the dump.
+        raise RuntimeError(f"GET /postgres/{pid}/export: expected a list of exports with string IDs, "
+                           f"got {type(listed).__name__}")
     return {e["id"] for e in listed}
 
 
@@ -80,19 +89,21 @@ def _start_export(c, pid: str) -> tuple[set[str], float]:
     """Start an export. Returns the exports listed before it, and when it started."""
     before = _exports(c, pid)
     c.ok("post", f"/postgres/{pid}/export")
-    return before, time.time()
+    return before, time.monotonic()
 
 
 def _await_export(c, pid: str, before: set[str], started: float) -> None:
+    """Only a list read that starts by the deadline counts, and the last wait is cut to fit."""
     deadline = started + EXPORT_TIMEOUT
     while True:
         new = _exports(c, pid) - before
         if new:
             print(f"    export {sorted(new)[0]} of {pid} is listed")
             return
-        if time.time() > deadline:
+        left = deadline - time.monotonic()
+        if left <= 0:
             raise RuntimeError(f"/postgres/{pid}: no new export listed {EXPORT_TIMEOUT}s after starting one")
-        time.sleep(EVERY)
+        time.sleep(min(EVERY, left))
 
 
 def _parse(ts) -> datetime | None:
@@ -103,16 +114,22 @@ def _parse(ts) -> datetime | None:
 
 
 def _restore_time(info: dict, now: datetime) -> datetime | None:
-    """The earliest restore point, `startsAt`, rounded up to the second; None if it's missing,
-    malformed or in the future. The response doesn't give the latest point, which can lag well
+    """The earliest restore point, `startsAt`, in UTC and to the microsecond: rounding a fraction
+    up could step past a window that's a single point. None if it's missing, malformed, without an
+    offset or in the future. The response doesn't give the latest point, which can lag well
     behind now: a database whose window opened at 20:19 still had 20:19 as its latest point at
     20:26, and Render refused 20:21. `startsAt` is the only time the API says is in the window."""
     at = _parse(info.get("startsAt"))
     if at is None or at.tzinfo is None:
         return None
-    if at.microsecond:
-        at = at.replace(microsecond=0) + timedelta(seconds=1)
+    at = at.astimezone(timezone.utc)
     return at if at <= now else None
+
+
+def _format(at: datetime) -> str:
+    """UTC, with a fraction only if there is one."""
+    at = at.astimezone(timezone.utc)
+    return at.strftime("%Y-%m-%dT%H:%M:%S.%fZ" if at.microsecond else "%Y-%m-%dT%H:%M:%SZ")
 
 
 def _recover(c, run_id: str, pid: str) -> None:
@@ -127,25 +144,29 @@ def _recover(c, run_id: str, pid: str) -> None:
         return
     restore = name(run_id, "pg-pitr")
     resp = c.request("post", f"/postgres/{pid}/recovery", json_body={
-        "restoreName": restore, "restoreTime": at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "restoreName": restore, "restoreTime": _format(at),
     })
-    body = resp.json() if resp.content else None
-    new = body.get("id") if isinstance(body, dict) else None
-    if isinstance(new, str) and new and new != pid:
-        # Ledgered and queued for deletion before anything else can fail: it's billed.
-        c.ledger.add(new, "postgres", f"/postgres/{new}", restore)
-        delete(c, f"/postgres/{new}")
+    # An error body has an `id` of its own, so only a success's ID may be ledgered and deleted.
     if resp.status_code >= 300:
-        raise RuntimeError(f"POST /postgres/{pid}/recovery -> {resp.status_code}: {body!r:.300}")
-    if not (isinstance(new, str) and new and new != pid):
+        raise RuntimeError(f"POST /postgres/{pid}/recovery -> {resp.status_code}: {error_message(resp)}")
+    try:
+        body = resp.json() if resp.content else None
+    except ValueError:
+        body = None
+    new = body.get("id") if isinstance(body, dict) else None
+    if not (isinstance(new, str) and new.startswith("dpg-") and new != pid and body.get("name") == restore):
         # The sweep finds it by name if Render made it anyway.
-        raise RuntimeError(f"POST /postgres/{pid}/recovery: the response names no new database ({new!r})")
+        raise RuntimeError(f"POST /postgres/{pid}/recovery: the response isn't a new database named {restore} "
+                           f"(id {new!r}, name {body.get('name') if isinstance(body, dict) else None!r})")
+    # Ledgered and queued for deletion before anything else can fail: it's billed.
+    c.ledger.add(new, "postgres", f"/postgres/{new}", restore)
+    delete(c, f"/postgres/{new}")
     done = wait_for(c, f"/postgres/{new}", "status", {LIVE, "recovery_failed", "unavailable", "suspended"},
                     timeout=RECOVERY_TIMEOUT, every=EVERY)
     got = (done or {}).get("status")
     if got != LIVE:
         raise RuntimeError(f"recovered database {new} is {got!r}, not {LIVE}")
-    print(f"    restored {pid} to {at:%H:%M:%SZ} as {new}; it's deleted at teardown")
+    print(f"    restored {pid} to {_format(at)} as {new}; it's deleted at teardown")
 
 
 def run(c, run_id):

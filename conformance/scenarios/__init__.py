@@ -22,8 +22,9 @@ from lib import ListError, error_message, foreign_environments
 # Order matters only for readability of the exchange log; each scenario is self-contained.
 ORDER = ["workspace", "members", "env_groups", "webhooks", "projects", "registry_credentials", "static_site", "web_service",
          "key_value", "postgres", "blueprints"]
-# Run only with --paid: these create services on the starter plan, billed by the minute while they
-# exist (a run keeps them for well under an hour).
+# Run only with --paid: most create services on the starter plan, billed by the minute while they
+# exist (a run keeps them for well under an hour). postgres_kept is the exception: its database
+# (lib.KEPT_NAME) stays from run to run and is billed every month until it's deleted by hand.
 PAID_ORDER = ["paid_service", "cron_job", "disk_restore", "postgres_kept", "sandboxes", "workflows", "dedicated_ips"]
 # Run only with --paid --failover: a high-availability Postgres on a pro plan, several times the cost
 # of anything in PAID_ORDER, so never part of a plain --paid run.

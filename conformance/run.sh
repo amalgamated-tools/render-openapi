@@ -8,7 +8,9 @@
 #   conformance/run.sh            both (the read crawl is skipped if its variables aren't set)
 #   conformance/run.sh writes     just the conformance workspace
 #   conformance/run.sh reads      just the read-only workspace
-#   conformance/run.sh --paid     also the paid scenarios (starter plan, billed by the minute)
+#   conformance/run.sh --paid     also the paid scenarios (starter plan, billed by the minute),
+#                                 and a kept Postgres, conformance-kept, billed every month
+#                                 until it's deleted in the dashboard
 #   conformance/run.sh --paid --failover
 #                                 and a high-availability Postgres failover (a pro plan, billed
 #                                 by the minute; deleted at the end of the run)
