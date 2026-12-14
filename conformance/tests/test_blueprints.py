@@ -134,10 +134,10 @@ def test_guard_refuses_create_leaving_a_field_to_render(ledger, field):
 
 
 @pytest.mark.parametrize("change", [
-    {"source": {"repo": "https://github.com/someone/else"}},
+    {"source": {"repo": "https://github.com/someone/else", "branch": "main"}},
     {"source": {"repo": lib.BLUEPRINT_REPO}},
     {"source": {"repo": lib.BLUEPRINT_REPO, "branch": "other"}},
-    {"source": {"repo": lib.BLUEPRINT_REPO, "path": "elsewhere.yaml"}},
+    {"source": {"repo": lib.BLUEPRINT_REPO, "branch": "main", "path": "elsewhere.yaml"}},
     {"source": lib.BLUEPRINT_REPO},
     {"autoSync": True},
     {"autoSync": None},
