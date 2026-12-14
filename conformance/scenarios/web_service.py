@@ -31,6 +31,7 @@ def run(c, run_id):
     first = created.get("deployId")
     if first:
         wait_for(c, f"/services/{sid}/deploys/{first}", "status", DONE, timeout=900)
+    try_step("log stream", lambda: _log_stream(c, sid))
     try_step("rename", lambda: c.ok("patch", f"/services/{sid}", json_body={"name": name(run_id, "web-renamed")}))
 
     second = try_step("deploy", lambda: c.ok("post", f"/services/{sid}/deploys", json_body={"clearCache": "do_not_clear"}))
@@ -52,6 +53,21 @@ def run(c, run_id):
     c.request("get", f"/services/{sid}/events")
 
     _build_source(c, run_id, sid)
+
+
+def _log_stream(c, sid):
+    """Subscribe to the service's logs. Render replays recent lines on connect
+    (api-accommodations.md), and a service that has built has some, so lines arrive at once."""
+    status, got = c.subscribe("/logs/subscribe", {"ownerId": c.owner, "resource": [sid]}, messages=5, timeout=30)
+    if status != 101:
+        raise RuntimeError(f"GET /logs/subscribe -> {status}, not a WebSocket")
+    if not got:
+        raise RuntimeError("GET /logs/subscribe: no log lines in 30s, though the service has built")
+    for m in got:
+        labels = m.get("labels") if isinstance(m, dict) else None
+        if not any(isinstance(l, dict) and l.get("name") == "resource" and l.get("value") == sid
+                   for l in labels or []):
+            raise RuntimeError(f"GET /logs/subscribe: a line not labelled resource={sid}: {labels!r:.200}")
 
 
 def _build_source(c, run_id, sid):

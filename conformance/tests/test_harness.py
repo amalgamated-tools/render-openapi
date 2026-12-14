@@ -635,6 +635,7 @@ def _x(status, upstream=(), patched=()):
 @pytest.mark.parametrize("exchanges,patches,cls", [
     ([_x(400)], ["nullable-lists"], "patched, success not seen"),
     ([_x(400), _x(200)], ["nullable-lists"], "possibly fixed"),
+    ([_x(101)], ["nullable-lists"], "possibly fixed"),  # a WebSocket's upgrade is its success
     ([_x(404)], [], "conforms"),
     ([_x(200, upstream=[SCHEMA_ERR])], ["nullable-lists"], "patch still needed"),
 ])

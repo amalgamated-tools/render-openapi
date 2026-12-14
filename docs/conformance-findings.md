@@ -51,14 +51,21 @@ sandbox group, and `20261213-212403-7398`) and workflows (`20261213-214753-d1e6`
 `20261213-220256-18be`). None had new drift after patching; the workflow run surfaced
 `attempts[].results: null`, now patched.
 
+A run of just `web_service` (`20261213-221719-ws4800`) covered `GET /logs/subscribe`: the
+WebSocket opened with a `101` and sent five of the new service's build log lines, each matching
+the spec's log entry schema. A paid run of just `workflows` (`20261213-222758-wf23761`) covered
+`GET /task-runs/events`: opened after the scenario's two task runs had finished, it answered `200`
+with one `task.completed` event per run, carrying its final status (`completed` and `canceled`),
+and then closed, as `docs/api-accommodations.md` describes. Neither run had new drift.
+
 ### Coverage across every run
 
-Of the 275 operations in `openapi.json`, 259 have had at least one `2xx` response in some run.
-The other 16:
+Of the 275 operations in `openapi.json`, 261 have had at least one successful response in some
+run: a `2xx`, or for `GET /logs/subscribe` the WebSocket's `101`. The other 14:
 
-- **Never called (10).** Member update and remove, which no scenario creates a target for; maintenance update and trigger, which need a
-  scheduled maintenance run; Postgres failover and recovery; deleting the log and metrics streams;
-  and the two streaming endpoints, `GET /logs/subscribe` and `GET /task-runs/events`.
+- **Never called (8).** Member update and remove, which no scenario creates a target for; maintenance update and trigger, which need a
+  scheduled maintenance run; Postgres failover and recovery;
+  and deleting the log and metrics streams.
 - **Called, but never succeeded (6).** Reading the workspace's log and metrics streams gets `404`
   because none is set. Setting them gets `400` because Render tests the connection, and the
   harness's dummy endpoints can't be reached. `POST /postgres/{id}/export` gets `400` ("database is
@@ -223,7 +230,7 @@ except the headers and route bodies, which need client code.
 
 - Restoring a real snapshot. Render snapshots disks daily, so a disk that lives a few minutes has
   none; the scenario's restore uses a made-up key and gets `400 failed to decode snapshot key`.
-- Paid Postgres and Key Value, anything streaming, and anything that needs a resource the scenarios
+- Paid Postgres and Key Value, and anything that needs a resource the scenarios
   don't create: workflows and sandboxes were only read, in the long-lived workspace. Free plans
   refused `scale`, the web service's `cache/purge` and the Postgres `export`.
 - Workspace log and metrics streams. Render tests the endpoint before saving one, so the scenario's

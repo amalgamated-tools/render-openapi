@@ -81,7 +81,9 @@ def main() -> int:
             results[key] = "no module"
             continue
         mod = importlib.import_module(mod_name)
-        content = json.dumps(ex["body"]).encode() if ex["bodyKind"] == "json" else (ex["body"] or "").encode()
+        # An event stream's body is kept as parsed events, which have no bytes to replay.
+        body = ex["body"] if isinstance(ex["body"], str) else ""
+        content = json.dumps(ex["body"]).encode() if ex["bodyKind"] == "json" else body.encode()
         resp = httpx.Response(ex["status"], content=content,
                               headers={"content-type": ex.get("contentType") or "application/json"})
         try:
