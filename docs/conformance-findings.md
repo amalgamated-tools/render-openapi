@@ -53,10 +53,10 @@ sandbox group, and `20261213-212403-7398`) and workflows (`20261213-214753-d1e6`
 
 ### Coverage across every run
 
-Of the 275 operations in `openapi.json`, 257 have had at least one `2xx` response in some run.
-The other 18:
+Of the 275 operations in `openapi.json`, 259 have had at least one `2xx` response in some run.
+The other 16:
 
-- **Never called (12).** Blueprint update and delete, and member update and remove, which no scenario creates a target for; maintenance update and trigger, which need a
+- **Never called (10).** Member update and remove, which no scenario creates a target for; maintenance update and trigger, which need a
   scheduled maintenance run; Postgres failover and recovery; deleting the log and metrics streams;
   and the two streaming endpoints, `GET /logs/subscribe` and `GET /task-runs/events`.
 - **Called, but never succeeded (6).** Reading the workspace's log and metrics streams gets `404`
@@ -162,6 +162,10 @@ These were exercised for the first time in the latest runs and matched the spec:
 - The nine Postgres metrics (`active-connections`, `postgres-load`, `replication-lag`, the three
   replication-slot metrics, `database-size` and both transaction-ID-exhaustion metrics).
 - `GET /blueprints/{id}` and `GET /blueprints/{id}/syncs`.
+- Blueprint update and disconnect, in a run of just `blueprints` (`20261213-200952-bp5548`). The
+  scenario creates a draft Blueprint through `POST /blueprints`, which Render serves but the spec
+  leaves out. Its first sync waits for approval, so nothing deploys. Rename (`PATCH`, `200`) and
+  disconnect (`DELETE`, `204`) both matched the spec, and the draft's sync list was empty.
 - `GET /metrics/http-latency`, with `quantile`.
 
 ## "Possibly fixed" doesn't mean fixed

@@ -21,7 +21,7 @@ from lib import ListError, error_message, foreign_environments
 
 # Order matters only for readability of the exchange log; each scenario is self-contained.
 ORDER = ["workspace", "env_groups", "webhooks", "projects", "registry_credentials", "static_site", "web_service",
-         "key_value", "postgres"]
+         "key_value", "postgres", "blueprints"]
 # Run only with --paid: these create services on the starter plan, billed by the minute while they
 # exist (a run keeps them for well under an hour).
 PAID_ORDER = ["paid_service", "cron_job", "disk_restore", "sandboxes", "workflows", "dedicated_ips"]
@@ -30,7 +30,7 @@ PAID_ORDER = ["paid_service", "cron_job", "disk_restore", "sandboxes", "workflow
 # Every suffix a scenario names a resource with. The sweep matches this run's leftovers by exact
 # name, not by prefix, so run `test` never claims `conformance-test-other-prj` from run `test-other`.
 SUFFIXES = {
-    "bs", "bs-evg", "bs-renamed", "cron", "cron-renamed", "dip", "dip-renamed", "disk", "disk-renamed", "dom", "evg",
+    "bp", "bp-renamed", "bs", "bs-evg", "bs-renamed", "cron", "cron-renamed", "dip", "dip-renamed", "disk", "disk-renamed", "dom", "evg",
     "evg-renamed", "kv", "kv-redis", "kv-renamed", "paid", "paid-preview", "paid-renamed", "pg",
     "pg-renamed", "prj", "prj-evg", "prj-renamed", "rgc", "rgc-renamed", "srv", "srv-evg",
     "sbx", "sbx-build", "sbx-cred", "sbx-restored", "sbx-snap", "sbx-snap-fs", "srv-renamed", "web", "web-renamed", "wfl", "whk",
