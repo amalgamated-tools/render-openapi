@@ -39,6 +39,7 @@ TASK_DONE = {"completed", "succeeded", "failed", "canceled"}
 FLOW_DONE = {"succeeded", "failed", "canceled"}
 # Tests shorten the polling.
 EVERY = 5
+EVENT_TIMEOUT = 60
 
 
 def _poll(c, path: str, done, timeout: int, params: dict | None = None) -> Any:
@@ -66,6 +67,21 @@ def _wait_status(c, path: str, want: str, done: set[str], timeout: int = RUN_TIM
         err = body.get("error") if isinstance(body, dict) else None
         raise RuntimeError(f"GET {path}: status {_status(body)!r}, not {want!r}" + (f" ({err})" if err else ""))
     return body
+
+
+def _event_stream(c, want: dict[str, str]) -> None:
+    """Stream events for runs that have all finished. Render sends a finished run's event as soon
+    as the stream opens, and closes the stream once every requested run has finished
+    (api-accommodations.md), so each run's final status arrives and then the stream ends."""
+    status, events, closed = c.stream_events("/task-runs/events", {"taskRunIds": list(want)}, timeout=EVENT_TIMEOUT)
+    if status != 200:
+        raise RuntimeError(f"GET /task-runs/events -> {status}")
+    seen = {e["data"].get("id"): e["data"].get("status") for e in events if isinstance(e.get("data"), dict)}
+    if any(seen.get(rid) != st for rid, st in want.items()):
+        raise RuntimeError(f"GET /task-runs/events: expected {want}, got {seen} from {len(events)} events")
+    if not closed:
+        raise RuntimeError(f"GET /task-runs/events: still open {EVENT_TIMEOUT}s after the last event, "
+                           "though every run has finished")
 
 
 def _start(c, kind: str, target: str, input_: list) -> str:
@@ -166,6 +182,7 @@ def run(c, run_id: str) -> None:
     done = _poll(c, f"/task-runs/{sq}", lambda b: _status(b) in TASK_DONE, RUN_TIMEOUT)
     if _status(done) not in ("completed", "succeeded") or _results(done) != 49:
         raise RuntimeError(f"square(7) ended {_status(done)!r} with {done.get('results')!r}, not 49")
+    done_square = _status(done)
 
     # A task run canceled while it runs.
     wt = _start(c, "task", f"{slug}/wait", [600])
@@ -173,6 +190,7 @@ def run(c, run_id: str) -> None:
     _wait_status(c, f"/task-runs/{wt}", "running", TASK_DONE)
     c.ok("delete", f"/task-runs/{wt}")
     _wait_status(c, f"/task-runs/{wt}", "canceled", TASK_DONE)
+    try_step("task-run event stream", lambda: _event_stream(c, {sq: done_square, wt: "canceled"}))
 
     # A flow run that gets a signal while it sleeps, then succeeds.
     fa = _start(c, "flow", f"{slug}/exercise", [5, "60s"])

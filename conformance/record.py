@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["httpx>=0.27"]
+# dependencies = ["httpx>=0.27", "websockets>=13"]
 # ///
 """Record real exchanges with Render's API for check.py and replay_python.py to judge.
 
@@ -91,7 +91,8 @@ ORG_ENV = "RENDER_CONFORMANCE_ORG"
 ORG_AUDIT_KEY_ENV = "RENDER_ORG_AUDIT_KEY"
 ORG_AUDIT_OP = "list-organization-audit-logs"
 
-# Streaming endpoints (WebSocket, server-sent events): a plain GET would hang or mean nothing.
+# Streaming endpoints (WebSocket, server-sent events): a plain GET would hang or mean nothing. The
+# web service and workflow scenarios open them instead (Client.subscribe, Client.stream_events).
 SKIP = {"subscribe-logs", "streamTaskRunsEvents"}
 
 # Metrics endpoints that take a datastore rather than a service as `resource`.

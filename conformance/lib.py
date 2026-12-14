@@ -18,6 +18,8 @@ from typing import Any
 
 import httpx
 
+from urllib.parse import urlencode
+
 from runs import OUT, ROOT, RUN_MARKER, latest_recording, recordings  # noqa: F401  (re-exported)
 DEFAULT_BASE_URL = "https://api.render.com/v1"
 
@@ -61,6 +63,9 @@ def redact_logs(body: Any) -> Any:
     if isinstance(body, dict) and isinstance(body.get("logs"), list):
         body = dict(body, logs=[dict(l, message="<log line, not kept>") if isinstance(l, dict) and "message" in l
                                 else l for l in body["logs"]])
+    elif isinstance(body, dict) and "labels" in body and "message" in body:
+        # One entry from the log stream. An error body ({id, message}) has no labels and is kept.
+        body = dict(body, message="<log line, not kept>")
     return body
 
 
@@ -506,6 +511,24 @@ def _check_multipart(method: str, path: str, json_body: Any, form: Any, files: A
 
 # -------------------------------------------------------------------------------------------- client
 
+def _api_path(method: str, path: str) -> None:
+    """httpx sends an absolute URL as given, with the API key, rather than under base_url. Every
+    request, reads included, must be a path under the API."""
+    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or "://" in path:
+        raise GuardError(f"{method.upper()} {path!r}: requests must use a path under the API, not a URL")
+
+
+def _sse_event(frame: dict[str, list[str]]) -> dict:
+    """One server-sent event from its fields; `data` lines join with newlines, parsed if JSON."""
+    data = "\n".join(frame.get("data", [])) if "data" in frame else None
+    if data is not None:
+        try:
+            data = json.loads(data)
+        except ValueError:
+            pass
+    return {"event": (frame.get("event") or [None])[-1], "id": (frame.get("id") or [None])[-1], "data": data}
+
+
 # Lists Render answers with null, not [], when the workspace has none (api-accommodations.md).
 NULL_WHEN_EMPTY = frozenset({"/workflows", "/workflowversions", "/tasks"})
 
@@ -523,6 +546,7 @@ class Client:
     paid: bool = False  # --paid: services may use PAID_PLAN
     kept: set[str] = field(default_factory=set)  # IDs of KEPT_NAME resources found this run
     _http: httpx.Client = field(init=False)
+    ws_connect: Any = None  # websockets.sync.client.connect; tests pass a fake
 
     def __post_init__(self):
         self._http = httpx.Client(
@@ -532,16 +556,18 @@ class Client:
             timeout=60,
         )
         self._exchanges = (self.run_dir / "exchanges.jsonl").open("a")
+        if self.ws_connect is None:
+            def connect(*a, **kw):
+                from websockets.sync.client import connect as ws_connect
+                return ws_connect(*a, **kw)
+            self.ws_connect = connect
 
     def request(self, method: str, path: str, *, params: dict | None = None, json_body: Any = None,
                 form: dict | None = None, files: dict | None = None, record: bool = True) -> httpx.Response:
         """`form` and `files` send multipart/form-data instead of JSON; the guard checks `form`
         as it would a JSON body."""
         method = method.lower()
-        # httpx sends an absolute URL as given, with the API key, rather than under base_url. Every
-        # request, reads included, must be a path under the API.
-        if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or "://" in path:
-            raise GuardError(f"{method.upper()} {path!r}: requests must use a path under the API, not a URL")
+        _api_path(method, path)
         _check_multipart(method, path, json_body, form, files)
         if method != "get":
             if not self.writes_allowed:
@@ -579,6 +605,75 @@ class Client:
             time.sleep(min(float(resp.headers.get("Ratelimit-Reset", "5") or 5), 120))
         return resp
 
+    def stream_events(self, path: str, params: dict | None = None, timeout: float = 60) -> tuple[int, list[dict], bool]:
+        """GET a server-sent event stream and read it until the server closes it or `timeout`
+        seconds pass with nothing sent. Returns the status, the events ({event, id, data}, with
+        `data` parsed when it's JSON) and whether the server closed the stream. One exchange is
+        recorded, holding the events."""
+        _api_path("get", path)
+        closed = False
+        events: list[dict] = []
+        with self._http.stream("GET", path, params=params, headers={"Accept": "text/event-stream"},
+                               timeout=httpx.Timeout(30, read=timeout)) as resp:
+            if resp.status_code != 200:
+                resp.read()
+                self._record("get", path, params, None, resp)
+                return resp.status_code, [], True
+            frame: dict[str, list[str]] = {}
+            try:
+                for line in resp.iter_lines():
+                    if line == "":
+                        if frame:
+                            events.append(_sse_event(frame))
+                        frame = {}
+                    elif not line.startswith(":"):
+                        k, _, v = line.partition(":")
+                        frame.setdefault(k, []).append(v[1:] if v.startswith(" ") else v)
+                if frame:
+                    events.append(_sse_event(frame))
+                closed = True
+            except httpx.ReadTimeout:
+                pass
+            self._write_exchange("get", path, params, None, resp.status_code, resp.headers.get("content-type"),
+                                 "events", events)
+        return resp.status_code, events, closed
+
+    def subscribe(self, path: str, params: dict | None = None, messages: int = 5,
+                  timeout: float = 30) -> tuple[int, list]:
+        """Open a WebSocket on `path` and read up to `messages` messages, stopping early once
+        `timeout` seconds pass with none. Returns the handshake's status and the messages (parsed
+        when JSON). Each message is recorded as an exchange with the handshake's status (101); a
+        refused handshake is recorded as an ordinary response."""
+        _api_path("get", path)
+        from websockets.exceptions import InvalidStatus  # only the log stream needs websockets
+        url = re.sub(r"^http", "ws", self.base_url.rstrip("/")) + path
+        if params:
+            url += "?" + urlencode(params, doseq=True)
+        try:
+            ws = self.ws_connect(url, additional_headers={"Authorization": f"Bearer {self.api_key}",
+                                                          "User-Agent": "render-openapi-conformance"},
+                                 open_timeout=30)
+        except InvalidStatus as e:
+            r = e.response
+            self._record("get", path, params, None, httpx.Response(
+                r.status_code, content=r.body or b"", headers={"content-type": r.headers.get("content-type", "")}))
+            return r.status_code, []
+        got: list = []
+        with ws:
+            status = ws.response.status_code
+            while len(got) < messages:
+                try:
+                    raw = ws.recv(timeout=timeout)
+                except TimeoutError:
+                    break
+                try:
+                    body, kind = json.loads(raw), "json"
+                except ValueError:
+                    body, kind = f"<{len(raw)} bytes, not JSON, not kept>", "text"
+                got.append(body)
+                self._write_exchange("get", path, params, None, status, "application/json", kind, body)
+        return status, got
+
     def reading_with(self, api_key: str) -> "Client":
         """A copy that sends another key and can only read. It records to the same run."""
         return dataclass_replace(self, api_key=api_key, writes_allowed=False, paid=False, kept=set())
@@ -593,13 +688,18 @@ class Client:
             except ValueError:
                 # Not kept: a plain-text body can't be redacted by key, and only its kind is judged.
                 rbody, kind = f"<{len(resp.content)} bytes of {resp.headers.get('content-type')}, not kept>", "text"
+        self._write_exchange(method, path, params, body, resp.status_code, resp.headers.get("content-type"),
+                             kind, rbody)
+
+    def _write_exchange(self, method, path, params, body, status, content_type, kind, rbody):
+        tmpl = self.spec.template(method, path)
         if tmpl and tmpl.startswith("/logs") and not tmpl.startswith("/logs/streams"):
             rbody = redact_logs(rbody)
         ex = {
             "at": now_iso(), "scenario": self.scenario,
             "operationId": self.spec.operation_id(method, tmpl), "method": method, "template": tmpl,
             "path": path, "query": params, "requestBody": redact(body),
-            "status": resp.status_code, "contentType": resp.headers.get("content-type"),
+            "status": status, "contentType": content_type,
             "bodyKind": kind, "body": redact(rbody),
         }
         self._exchanges.write(json.dumps(ex) + "\n")

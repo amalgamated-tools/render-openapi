@@ -70,7 +70,7 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    credentials, workspace settings (notification settings, which it restores, and Blueprint
    validation), a free static site (env vars, secret files, headers, routes, custom domains,
    deploys, suspend/resume, env group linking, cache purge), a free Node web service (deploys,
-   rollback, restart, and a build source built from the same repo), free Key Value (including the
+   rollback, restart, its log stream over a WebSocket, and a build source built from the same repo), free Key Value (including the
    `/redis` aliases), free Postgres (database users, restart, suspend/resume) and a draft
    Blueprint (create, read, rename, list syncs, disconnect). Each one creates
    `conformance-<run-id>-…` resources, reads them back and updates them. Its deletes are queued,
@@ -107,7 +107,8 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    `--paid` also runs `workflows`. It creates a workflow from
    [render-conformance-workflow](https://github.com/amalgamated-tools/render-conformance-workflow),
    builds a version at one pinned commit, runs a task to its result, cancels a running task, sends
-   a signal to a sleeping flow and waits for it to succeed, reads that flow's steps and the failed
+   a signal to a sleeping flow and waits for it to succeed, streams the two finished task runs' events
+   (`GET /task-runs/events`) and checks the stream sends each final status and then closes, reads that flow's steps and the failed
    first try of one, and cancels a second flow while it sleeps. The workflow is deleted at
    teardown. The guard allows a workflow only from that repo with the build and run commands,
    branch and runtime pinned in `lib.py`, auto-deploy off and no other fields. It allows a version
@@ -136,7 +137,10 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
 2. **Read crawl**: every `GET` in `openapi.json`. It starts with operations that have no path
    parameters, and fills the others from IDs found in earlier responses. It stays within the
    conformance workspace (and any `--read-owner`). `out/<run>/crawl.json` says why any operation
-   wasn't called. An operation whose query needs an ID nobody has harvested yet (a Postgres metric
+   wasn't called. The two streaming endpoints are left to the web service and workflow scenarios.
+   Each log line from the WebSocket is recorded as its own `101` exchange, with its text replaced as
+   in `GET /logs`; the event stream is one exchange holding the parsed events, which the checker
+   doesn't validate, since the spec declares the body only as a string. An operation whose query needs an ID nobody has harvested yet (a Postgres metric
    listed before `/postgres`) waits for later operations rather than being skipped.
 3. **Teardown**: runs the queued deletes, the last scenario first, each in the order it was written.
 4. **Sweep**: deletes everything in the ledger that is shown to be in the conformance workspace

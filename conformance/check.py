@@ -402,7 +402,9 @@ def classify(exchanges: list[dict], patches: list[str], quirk: set[tuple[str, st
         return "conforms"
     # The patches are almost all about success bodies; an operation only ever seen failing (a
     # declared 400 or 404) says nothing about whether Render fixed them.
-    return "possibly fixed" if any(200 <= x["status"] < 300 for x in exchanges) else "patched, success not seen"
+    # A WebSocket's success is its 101 upgrade.
+    ok = any(200 <= x["status"] < 300 or x["status"] == 101 for x in exchanges)
+    return "possibly fixed" if ok else "patched, success not seen"
 
 
 def main() -> int:

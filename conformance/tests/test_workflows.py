@@ -32,6 +32,8 @@ class WorkflowRender:
         self.square_result = None  # None: n*n
         self.flow_end = "succeeded"
         self.wait_starts = True  # False: `wait` stays pending, as a task with no capacity would
+        self.events_close = True  # False: the event stream stays open after the last event
+        self.event_ids: list[str] | None = None  # the runs the stream sends events for; None: all asked
         self.writes: list[tuple[str, str]] = []
         self.n = 0
 
@@ -103,6 +105,8 @@ class WorkflowRender:
             return httpx.Response(202, json=t)
         if path == "/task-runs":
             return httpx.Response(200, json=[{"cursor": "c", "taskRun": t} for t in self.tasks.values()])
+        if path == "/task-runs/events":
+            return self._events(q.get_list("taskRunIds"))
         if segs[0] == "task-runs":
             t = self.tasks[segs[1]]
             if m == "DELETE":
@@ -148,6 +152,23 @@ class WorkflowRender:
     def _version(v: dict) -> dict:
         return {k: v[k] for k in v if k != "reads"}
 
+    def _events(self, ids: list[str]) -> httpx.Response:
+        """A finished run's event is sent at once, as one `data` line split over two; the stream
+        ends when every asked-for run has finished, or (events_close False) times out."""
+        sent = [i for i in ids if i in self.tasks and (self.event_ids is None or i in self.event_ids)]
+        frames = [": keep-alive\n\n"]
+        for i in sent:
+            t = self.tasks[i]
+            data = json.dumps({k: t[k] for k in ("id", "taskId", "status", "results")}, indent=1)
+            frames.append(f"event: task.{t['status']}\n" + "".join(f"data: {l}\n" for l in data.splitlines()) + "\n")
+
+        def body():
+            for f in frames:
+                yield f.encode()
+            if not self.events_close:
+                raise httpx.ReadTimeout("no more events")
+        return httpx.Response(200, headers={"content-type": "text/event-stream; charset=utf-8"}, content=body())
+
     @staticmethod
     def _flow(f: dict) -> dict:
         return {k: f[k] for k in f if k != "reads"}
@@ -180,10 +201,11 @@ def wf_client(tmp_path, monkeypatch):
     return make
 
 
-def test_full_run_covers_every_step_and_teardown_deletes_the_workflow(wf_client):
+def test_full_run_covers_every_step_and_teardown_deletes_the_workflow(wf_client, capsys):
     fake = WorkflowRender()
     c = wf_client(fake)
     workflows.run(c, RUN)
+    assert "failed" not in capsys.readouterr().out  # no try_step failed either
     assert [v["commitId"] for v in fake.versions.values()] == [lib.WORKFLOW_COMMIT]
     assert sorted(t["status"] for t in fake.tasks.values()) == ["canceled", "completed"]
     assert [f["status"] for f in fake.flows.values()] == ["succeeded", "canceled"]
@@ -358,3 +380,63 @@ def test_guard_refuses_runs_of_another_workflow(tmp_path):
     _check(tmp_path, "post", "/task-runs", {"task": f"{SLUG}/square", "input": [1]}, ledger=ledger)
     with pytest.raises(lib.GuardError):
         _check(tmp_path, "post", "/flow-runs", {"flow": "someone-else/exercise", "input": []}, ledger=ledger)
+
+
+# ------------------------------------------------------------------------------ task-run events
+
+def _event_rows(c) -> list[dict]:
+    c._exchanges.flush()
+    rows = [json.loads(l) for l in (c.run_dir / "exchanges.jsonl").read_text().splitlines()]
+    return [r for r in rows if r["template"] == "/task-runs/events"]
+
+
+def test_event_stream_is_recorded_with_each_run_final_status(wf_client):
+    fake = WorkflowRender()
+    c = wf_client(fake)
+    workflows.run(c, RUN)
+    [row] = _event_rows(c)
+    assert row["status"] == 200 and row["bodyKind"] == "events"
+    assert row["contentType"].startswith("text/event-stream")
+    assert sorted((e["event"], e["data"]["status"]) for e in row["body"]) == \
+        [("task.canceled", "canceled"), ("task.completed", "completed")]
+    assert sorted(row["query"]["taskRunIds"]) == sorted(fake.tasks)
+
+
+def _finished_runs(wf_client):
+    fake = WorkflowRender()
+    c = wf_client(fake)
+    want = {"trn-a": "completed", "trn-b": "canceled"}
+    for rid, st in want.items():
+        fake.tasks[rid] = {"id": rid, "taskId": "tsk-x", "status": st, "results": []}
+    return fake, c, want
+
+
+def test_event_stream_missing_a_run_fails(wf_client):
+    fake, c, want = _finished_runs(wf_client)
+    fake.event_ids = list(want)[:1]
+    with pytest.raises(RuntimeError, match="expected"):
+        workflows._event_stream(c, want)
+
+
+def test_event_stream_with_the_wrong_status_fails(wf_client):
+    fake, c, want = _finished_runs(wf_client)
+    with pytest.raises(RuntimeError, match="expected"):
+        workflows._event_stream(c, {rid: "failed" for rid in want})
+
+
+def test_event_stream_that_stays_open_fails_and_is_still_recorded(wf_client):
+    fake, c, want = _finished_runs(wf_client)
+    fake.events_close = False
+    with pytest.raises(RuntimeError, match="still open"):
+        workflows._event_stream(c, want)
+    [row] = _event_rows(c)
+    assert len(row["body"]) == 2
+
+
+def test_event_stream_refused_fails_and_records_the_error(wf_client):
+    fake, c, want = _finished_runs(wf_client)
+    fake.override[("GET", "/task-runs/events")] = (400, {"id": "x", "message": "bad taskRunIds"})
+    with pytest.raises(RuntimeError, match="400"):
+        workflows._event_stream(c, want)
+    [row] = _event_rows(c)
+    assert row["status"] == 400 and row["body"]["message"] == "bad taskRunIds"
