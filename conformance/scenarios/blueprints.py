@@ -15,7 +15,7 @@ from . import delete, name
 
 
 def run(c, run_id):
-    body = {"name": name(run_id, "bp"), "ownerId": c.owner, "source": {"repo": BLUEPRINT_REPO},
+    body = {"name": name(run_id, "bp"), "ownerId": c.owner, "source": {"repo": BLUEPRINT_REPO, "branch": "main"},
             "autoSync": False, "existingResources": "create_new"}
     created = c.ok("post", "/blueprints", json_body=body)
     bp = (created.get("blueprint") or {}).get("id") if isinstance(created, dict) else None
@@ -42,11 +42,10 @@ def run(c, run_id):
     if renamed.get("name") != name(run_id, "bp-renamed"):
         raise RuntimeError(f"PATCH {path} answered with name {renamed.get('name')!r}")
 
-    # Whether a draft's unapproved sync is listed isn't documented, so only the shape is required.
+    # The spec leaves out syncs that are planned but not approved, which is all a draft has.
     syncs = c.ok("get", f"{path}/syncs")
-    if not isinstance(syncs, list):
-        raise RuntimeError(f"GET {path}/syncs answered with {type(syncs).__name__}, not a list")
-    print(f"    {path}/syncs lists {len(syncs)} sync(s)")
+    if syncs != []:
+        raise RuntimeError(f"GET {path}/syncs answered with {str(syncs)[:300]}, not an empty list")
 
     resp = c.request("delete", path)
     if resp.status_code != 204:

@@ -74,7 +74,8 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
    `/redis` aliases), free Postgres (database users, restart, suspend/resume) and a draft
    Blueprint (create, read, rename, list syncs, disconnect). Each one creates
    `conformance-<run-id>-…` resources, reads them back and updates them. Its deletes are queued,
-   not run, so the crawl sees the resources.
+   not run, so the crawl sees the resources. The Blueprint is the exception: it's disconnected
+   inline, since that's the operation under test, with a fallback delete queued for teardown.
 
    With `--paid` (`mise run conformance -- --paid`), two more run on the `starter` plan, billed by
    the minute while they exist: an nginx image web service (an image preview, a canceled deploy,
@@ -116,8 +117,8 @@ Findings from the first runs are written up in [`docs/conformance-findings.md`](
 
    The Blueprint comes from `amalgamated-tools/render-conformance-blueprint` (`lib.BLUEPRINT_REPO`).
    Its first sync is planned but never approved, so nothing in that repo's `render.yaml` deploys
-   and the run costs nothing. The guard allows one Blueprint per run, only from that repo on
-   `main`, with auto-sync off and `existingResources: create_new`, and refuses approving a sync or
+   and the run costs nothing. The guard allows one Blueprint per run, only from that repo with
+   `branch: main`, auto-sync off and `existingResources: create_new`, all given explicitly, and refuses approving a sync or
    starting one. Creating a Blueprint isn't in the spec, so the checker skips that exchange. Render
    lists only approved Blueprints, so the crawl never reaches the draft; the scenario reads it.
 

@@ -17,11 +17,13 @@ OWNER = "tea-00000000000000000000"
 class BlueprintRender:
     """Render's Blueprint endpoints as the source has them: a create plans a sync that waits for
     approval (`outcome`/`state` override that), and a DELETE answers 204 whether or not the
-    Blueprint still exists."""
+    Blueprint still exists. `first_delete` (status, removes) overrides the first DELETE, and `syncs`
+    what the sync list answers."""
 
-    def __init__(self, outcome="planned", state="created"):
+    def __init__(self, outcome="planned", state="created", first_delete=(204, True), syncs=()):
         self.bps: dict[str, dict] = {}
         self.outcome, self.state = outcome, state
+        self.first_delete, self.syncs = first_delete, list(syncs)
         self.requests: list[tuple[str, str]] = []
 
     def handle(self, req: httpx.Request) -> httpx.Response:
@@ -38,12 +40,14 @@ class BlueprintRender:
         segs = path.split("/")
         b = self.bps.get(segs[2]) if len(segs) > 2 else None
         if m == "DELETE":
-            self.bps.pop(segs[2], None)
-            return httpx.Response(204)
+            (status, removes), self.first_delete = self.first_delete, (204, True)
+            if removes:
+                self.bps.pop(segs[2], None)
+            return httpx.Response(status, json={"message": "no"} if status != 204 else None)
         if b is None:
             return httpx.Response(404, json={"message": "not found"})
         if path.endswith("/syncs"):
-            return httpx.Response(200, json=[{"sync": {"id": "exe-1", "state": "created"}, "cursor": "exe-1"}])
+            return httpx.Response(200, json=self.syncs)
         if m == "GET":
             return httpx.Response(200, json=b)
         if m == "PATCH":
@@ -86,6 +90,26 @@ def test_sync_not_waiting_for_approval_fails_and_is_disconnected(bp_client, outc
     assert fake.bps == {}
 
 
+@pytest.mark.parametrize("first_delete,match", [((400, False), "DELETE"), ((204, False), "after disconnecting")])
+def test_disconnect_that_fails_or_leaves_it_readable_fails_and_teardown_removes_it(bp_client, first_delete, match):
+    fake = BlueprintRender(first_delete=first_delete)
+    c = bp_client(fake)
+    with pytest.raises(RuntimeError, match=match):
+        blueprints.run(c, RUN)
+    assert len(fake.bps) == 1
+    scenarios.run_teardown(c)
+    assert fake.bps == {}
+
+
+def test_a_listed_unapproved_sync_fails(bp_client):
+    fake = BlueprintRender(syncs=[{"sync": {"id": "exe-1", "state": "created"}, "cursor": "exe-1"}])
+    c = bp_client(fake)
+    with pytest.raises(RuntimeError, match="not an empty list"):
+        blueprints.run(c, RUN)
+    scenarios.run_teardown(c)
+    assert fake.bps == {}
+
+
 @pytest.fixture
 def ledger(tmp_path):
     return lib.Ledger(tmp_path / "ledger.jsonl")
@@ -95,17 +119,23 @@ def _guard(method, path, body, ledger):
     lib.check_write(method, path, body, OWNER, ledger)
 
 
-GOOD = {"name": "conformance-x-bp", "ownerId": OWNER, "source": {"repo": lib.BLUEPRINT_REPO},
+GOOD = {"name": "conformance-x-bp", "ownerId": OWNER, "source": {"repo": lib.BLUEPRINT_REPO, "branch": "main"},
         "autoSync": False, "existingResources": "create_new"}
 
 
 def test_guard_allows_the_pinned_draft(ledger):
     _guard("post", "/blueprints", GOOD, ledger)
-    _guard("post", "/blueprints", {k: v for k, v in GOOD.items() if k != "existingResources"}, ledger)
+
+
+@pytest.mark.parametrize("field", ["existingResources", "autoSync"])
+def test_guard_refuses_create_leaving_a_field_to_render(ledger, field):
+    with pytest.raises(lib.GuardError, match=field):
+        _guard("post", "/blueprints", {k: v for k, v in GOOD.items() if k != field}, ledger)
 
 
 @pytest.mark.parametrize("change", [
     {"source": {"repo": "https://github.com/someone/else"}},
+    {"source": {"repo": lib.BLUEPRINT_REPO}},
     {"source": {"repo": lib.BLUEPRINT_REPO, "branch": "other"}},
     {"source": {"repo": lib.BLUEPRINT_REPO, "path": "elsewhere.yaml"}},
     {"source": lib.BLUEPRINT_REPO},
@@ -117,11 +147,6 @@ def test_guard_allows_the_pinned_draft(ledger):
 def test_guard_refuses_other_creates(ledger, change):
     with pytest.raises(lib.GuardError):
         _guard("post", "/blueprints", GOOD | change, ledger)
-
-
-def test_guard_refuses_create_without_auto_sync(ledger):
-    with pytest.raises(lib.GuardError, match="autoSync"):
-        _guard("post", "/blueprints", {k: v for k, v in GOOD.items() if k != "autoSync"}, ledger)
 
 
 def test_guard_allows_one_blueprint_per_run(ledger):

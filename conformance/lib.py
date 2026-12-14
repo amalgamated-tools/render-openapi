@@ -447,7 +447,7 @@ def _check_workflow(where: str, method: str, body: dict, paid: bool) -> None:
 
 def _check_blueprint(where: str, method: str, body: dict) -> None:
     """A Blueprint: only BLUEPRINT_FIELDS, auto-sync explicitly off, and a create from BLUEPRINT_REPO
-    as a new Blueprint. An update may rename it and may give autoSync, but only as false."""
+    on main as a new Blueprint, each given explicitly rather than left to Render's defaults. An update may rename it and may give autoSync, but only as false."""
     extra = set(body) - BLUEPRINT_FIELDS[method]
     if extra:
         raise GuardError(f"{where}: {', '.join(sorted(extra))} not allowed on a Blueprint")
@@ -456,10 +456,10 @@ def _check_blueprint(where: str, method: str, body: dict) -> None:
     if method == "post":
         src = body.get("source")
         if not isinstance(src, dict) or set(src) - {"repo", "branch"} or src.get("repo") != BLUEPRINT_REPO \
-                or src.get("branch", "main") != "main":
-            raise GuardError(f"{where}: source must be {{'repo': {BLUEPRINT_REPO!r}}} on main, not {src!r:.200}")
-        if body.get("existingResources", "create_new") != "create_new":
-            raise GuardError(f"{where}: existingResources must be 'create_new', not {body['existingResources']!r}")
+                or src.get("branch") != "main":
+            raise GuardError(f"{where}: source must be {{'repo': {BLUEPRINT_REPO!r}, 'branch': 'main'}}, not {src!r:.200}")
+        if body.get("existingResources") != "create_new":
+            raise GuardError(f"{where}: existingResources must be 'create_new', not {body.get('existingResources')!r}")
 
 
 def _check_sandbox(where: str, body: dict, paid: bool) -> None:
