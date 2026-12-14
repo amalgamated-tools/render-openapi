@@ -1352,6 +1352,14 @@ def test_crawl_takes_only_items_whose_ownership_is_ours(item, ok):
     assert record.Crawl(None, [OWN], 1).allowed(item) is ok
 
 
+def test_crawl_rejects_disagreeing_ownership_even_when_both_workspaces_are_allowed():
+    other = "tea-otherotherotherother"
+    crawl = record.Crawl(None, [OWN, other], 1)
+    assert not crawl.allowed({"id": "x", "ownerId": OWN, "workspaceId": other})
+    assert not crawl.allowed({"id": "x", "ownerId": OWN, "owner": {"id": other}})
+    assert crawl.allowed({"id": "x", "ownerId": other, "owner": {"id": other}})
+
+
 @pytest.mark.parametrize("value", ["0", "-2"])
 def test_samples_must_be_positive(value):
     import argparse

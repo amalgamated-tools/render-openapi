@@ -126,7 +126,7 @@ class Crawl:
         if "owner" in item:
             nested = item["owner"]
             ids.append(nested.get("id") if isinstance(nested, dict) else None)
-        return all(isinstance(i, str) and i in self.owners for i in ids)
+        return all(isinstance(i, str) and i in self.owners for i in ids) and len(set(ids)) <= 1
 
     def harvest(self, op_id: str, binding: dict, body) -> None:
         if op_id == "retrieve-env-group" and isinstance(body, dict):
