@@ -4,8 +4,9 @@
 #   upstream.json   Render's spec as published, pretty-printed. Never edited by hand.
 #   openapi.json    upstream.json with every patch in Scripts/ applied. What SDKs generate from.
 #   openapi-rust.json  openapi.json with the extra edits progenitor (Rust) needs; see Scripts/rust-spec.py.
+#   openapi-ruby.json  openapi.json with the extra edits openapi-generator's Ruby client needs; see Scripts/ruby-spec.py.
 #
-# Both are committed, so an upstream change and its effect on the patched spec are two diffs.
+# All are committed, so an upstream change and its effect on the patched spec are two diffs.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,4 +20,6 @@ cp "$ROOT/upstream.json" "$ROOT/openapi.json"
 
 echo "==> Deriving the Rust spec"
 "$ROOT/Scripts/rust-spec.py" "$ROOT/openapi.json" "$ROOT/openapi-rust.json"
+echo "==> Deriving the Ruby spec"
+"$ROOT/Scripts/ruby-spec.py" "$ROOT/openapi.json" "$ROOT/openapi-ruby.json"
 echo "==> Done. Review with: git diff --stat"

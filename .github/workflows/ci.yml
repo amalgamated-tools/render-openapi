@@ -41,6 +41,13 @@ jobs:
       - run: rustup toolchain install nightly --profile minimal --component rustfmt
       - run: Scripts/rust-check.sh
 
+  ruby:
+    name: Ruby client generates and decodes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: Scripts/ruby-check.sh # keep in step with update.yml
+
   harness:
     name: Conformance harness tests
     runs-on: ubuntu-latest

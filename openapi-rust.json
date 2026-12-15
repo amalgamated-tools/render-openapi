@@ -3095,10 +3095,6 @@
         "tags": [
           "Services"
         ],
-        "requestBody": {
-          "required": false,
-          "content": {}
-        },
         "responses": {
           "200": {
             "description": "Cache purge request accepted"

@@ -23,11 +23,14 @@ gets the same fixes. It's the shared input for:
 | `openapi.json` | `upstream.json` with every patch applied. Generate SDKs from this. |
 | `openapi-rust.json` | `openapi.json` with the extra edits [progenitor](https://github.com/oxidecomputer/progenitor) needs. Generate Rust clients from this. |
 | `Scripts/rust-spec.py` | Derives `openapi-rust.json` from `openapi.json`. The docstring lists each edit. |
+| `openapi-ruby.json` | `openapi.json` with the one edit [openapi-generator](https://openapi-generator.tech)'s Ruby client needs. Generate Ruby clients from this. |
+| `Scripts/ruby-spec.py` | Derives `openapi-ruby.json` from `openapi.json`. |
 | `Scripts/*.py` | One patch each. The docstring says what it fixes and how it was found. |
 | `Scripts/patch.sh` | Applies the patches, in order, to a spec file. |
 | `Scripts/update.sh` | Downloads the live spec into `upstream.json` and rebuilds `openapi.json`. |
-| `Scripts/check.sh` | Confirms `openapi.json` and `openapi-rust.json` are exactly what the scripts produce, and that the patches are idempotent. |
+| `Scripts/check.sh` | Confirms `openapi.json`, `openapi-rust.json` and `openapi-ruby.json` are exactly what the scripts produce, and that the patches are idempotent. |
 | `Scripts/rust-check.sh` | Generates a Rust client from `openapi-rust.json` with progenitor and runs `cargo check` on it. |
+| `Scripts/ruby-check.sh` | Generates a Ruby client from `openapi-ruby.json` with openapi-generator, loads it, and decodes a task run with each form of `input`. |
 | `conformance/` | Calls the live API and reports which patches are still needed, what's drifted, and what breaks the official SDK. See its README. |
 
 ## Using it
@@ -61,6 +64,11 @@ error type per operation and doesn't support some request and response kinds:
 
 These live in a separate file because they would change what other generators produce from
 `openapi.json`.
+
+For Ruby, download `openapi-ruby.json`, from releases published after this was added. It differs
+from `openapi.json` in one way: the task and workflow run `input` field, an array or an object, is
+free-form instead of a `oneOf`. openapi-generator's Ruby client rejects an array there and decodes
+it as `nil`. Check whether the value is an `Array` or a `Hash` yourself.
 
 Releases are tagged by date. A new one is published whenever `openapi.json` or `openapi-rust.json` changes on `main`,
 whether from an upstream change or a new patch. The release notes list the operations added and
@@ -104,6 +112,7 @@ to `Scripts/patch.sh`, then rebuild:
 ```sh
 cp upstream.json openapi.json && Scripts/patch.sh openapi.json
 Scripts/rust-spec.py openapi.json openapi-rust.json
+Scripts/ruby-spec.py openapi.json openapi-ruby.json
 Scripts/check.sh
 ```
 
@@ -117,6 +126,9 @@ cargo install cargo-progenitor --version 0.17.1 --locked
 rustup toolchain install nightly --profile minimal --component rustfmt
 Scripts/rust-check.sh
 ```
+
+CI also runs `Scripts/ruby-check.sh`, which needs only Docker; it pins the openapi-generator and Ruby
+images it uses.
 
 ## License
 

@@ -6,7 +6,7 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: [openapi.json, openapi-rust.json]
+    paths: [openapi.json, openapi-rust.json, openapi-ruby.json]
   workflow_dispatch:
 
 permissions:
@@ -58,5 +58,5 @@ jobs:
             fi
           } > "$RUNNER_TEMP/notes.md"
 
-          gh release create "$tag" openapi.json openapi-rust.json upstream.json \
+          gh release create "$tag" openapi.json openapi-rust.json openapi-ruby.json upstream.json \
             --target "$GITHUB_SHA" --title "$tag" --notes-file "$RUNNER_TEMP/notes.md"
