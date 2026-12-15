@@ -217,6 +217,7 @@ field (`type`) is on the parent object, so the spec can't express this as it's s
 |---|---|
 | About 250 `$ref`s point into `#/paths/...` or inside a component (`#/components/schemas/x/properties/y`). Many generators (including Swift's and several Rust ones) follow only refs to whole components. | `flatten-path-refs.py` inlines them. The result describes the same schema. |
 | `anyOf`/`oneOf`/`allOf` with a single member | `flatten-path-refs.py` replaces them with the member |
+| `POST /services/{id}/cache/purge` declares a request body with an empty `content`, so no media type. openapi-generator rejects the whole spec over it (2026-12-15). The endpoint takes no body. | `empty-request-bodies.py` drops the request body. Send the request without one. |
 | The 14 `/metrics/*` endpoints each define the same series shape inline, so generators emit 14 unrelated types | Not patched. Define one shared series type in client code, or a patch could add a shared component. |
 | The OAuth device flow endpoints aren't in the spec, and the token endpoint wants a JSON body sent with an `application/x-www-form-urlencoded` Content-Type | **Client code**. Copy what Render's open-source CLI sends. (2026-08: copied from the CLI and used for every sign-in since; whether the token endpoint would also accept a matching Content-Type wasn't tested) |
 

@@ -88,12 +88,20 @@ jobs:
           rustup toolchain install nightly --profile minimal --component rustfmt
           Scripts/rust-check.sh
 
+      # The same Ruby check as ci.yml's `ruby` job. It needs only Docker, which the runner has.
+      - name: Ruby check
+        id: ruby
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
+        run: Scripts/ruby-check.sh
+
       - name: Open or update the pull request
         if: steps.diff.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           CHECK_OUTCOME: ${{ steps.check.outcome }}
           RUST_OUTCOME: ${{ steps.rust.outcome }}
+          RUBY_OUTCOME: ${{ steps.ruby.outcome }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
@@ -125,6 +133,10 @@ jobs:
             echo "### Rust client generates and compiles"
             echo
             outcome "$RUST_OUTCOME"
+            echo
+            echo "### Ruby client generates and decodes"
+            echo
+            outcome "$RUBY_OUTCOME"
             echo
             echo "Merging publishes a new release; render-swift and the other SDKs pick it up from there."
           } > "$RUNNER_TEMP/body.md"

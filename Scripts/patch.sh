@@ -24,6 +24,11 @@ if [ "$remaining" != "0" ]; then
   exit 1
 fi
 
+echo "==> Dropping request bodies that declare no media type"
+# POST /services/{serviceId}/cache/purge declares a body with an empty `content`; openapi-generator
+# rejects the whole spec over it. The endpoint takes no body. See the script.
+python3 "$DIR/empty-request-bodies.py" "$SPEC"
+
 echo "==> Relaxing required for fields the API returns as null"
 # The spec marks some fields required + non-nullable that the live API sends as null; without
 # this the generated strict decoder rejects real responses. See the script for the field list.
