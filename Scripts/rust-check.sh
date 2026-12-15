@@ -18,8 +18,8 @@ if ! cargo progenitor -i openapi-rust.json -o "$out/client" -n render-client -v 
   echo "progenitor couldn't generate a client from openapi-rust.json." >&2
   exit 1
 fi
-out=$out/client
+client=$out/client
 # Keep the generated crate out of any enclosing workspace.
-printf '\n[workspace]\n' >>"$out/Cargo.toml"
-cargo check --quiet --manifest-path "$out/Cargo.toml"
+printf '\n[workspace]\n' >>"$client/Cargo.toml"
+cargo check --quiet --manifest-path "$client/Cargo.toml"
 echo "openapi-rust.json generates a Rust client that compiles."
