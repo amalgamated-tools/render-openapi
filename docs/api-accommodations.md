@@ -62,15 +62,16 @@ The spec marks these required and non-nullable. A strict decoder fails the whole
 | `webServiceDetails.openPorts`, `privateServiceDetails.openPorts` | `null` on free-plan services | 2026-08 | `relax-nullable.py` |
 | `postgres.ipAllowList`, `postgresDetail.ipAllowList`, `keyValue.ipAllowList`, `keyValueDetail.ipAllowList` | `null` when external access is off | 2026-12-12: now `[]`, so this looks fixed | `relax-nullable.py` |
 | `GET /logs` → `logs` | `null` when the window has no entries | 2026-12-12: now `[]`, so this looks fixed | `relax-nullable.py` |
-| `GET /task-runs/{id}` → `results` | `null` for any run that returned nothing: failed, canceled, pending or running | 2026-11 | `workflow-quirks.py` |
+| `GET /task-runs/{id}` → `results` | `null` for any run that returned nothing: failed, canceled, pending or running | 2026-11; Render merged a server fix on 2026-12-14 (`api` PR #41674), not checked live since | `workflow-quirks.py` |
 | `GET /task-runs/{id}` → `attempts[].results` | `null` on every attempt, even on a completed run whose top-level `results` holds the value | 2026-12-13: a completed `square(7)` run (top-level `[49]`) and a canceled `wait` run | `workflow-quirks.py` |
-| Webhook `eventFilter` | `null` when the webhook gets every event | 2026-12-13: still `null` | `webhook-quirks.py` |
-| `GET /logs/streams/resource` (the whole body) | `null` instead of `[]` when nothing matches | 2026-12-12: still `null` | `stream-quirks.py` |
-| `GET /logs/values` (the whole body) | `null` instead of `[]` when the window has no values | 2026-12-13 | `stream-quirks.py` |
-| `GET /metrics/filters/path` (the whole body) | `null` instead of `[]` for a service with no logs yet | 2026-12-13 | `metrics-quirks.py` |
-| `POST /blueprints/validate` → `plan.services`, `plan.databases`, `plan.keyValue`, `plan.envGroups`, `plan.workflows` | `null` instead of `[]` for each kind the Blueprint creates none of | 2026-12-13: a Blueprint with one service got `null` for the other four | `blueprint-quirks.py` |
+| Webhook `eventFilter` | `null` when the webhook gets every event | 2026-12-15: no longer `null`, including the 2 older webhooks in the long-lived workspace that used to return it, so this looks fixed | `webhook-quirks.py` |
+| `GET /logs/streams/resource` (the whole body) | `null` instead of `[]` when nothing matches | 2026-12-15: now `[]`, so this looks fixed | `stream-quirks.py` |
+| `GET /logs/values` (the whole body) | `null` instead of `[]` when the window has no values | 2026-12-15: still `null` | `stream-quirks.py` |
+| `GET /metrics/filters/path` (the whole body) | `null` instead of `[]` for a service with no logs yet | 2026-12-15: still `null` | `metrics-quirks.py` |
+| `POST /blueprints/validate` → `plan.services`, `plan.databases`, `plan.keyValue`, `plan.envGroups`, `plan.workflows` | `null` instead of `[]` for each kind the Blueprint creates none of | 2026-12-13: a Blueprint with one service got `null` for the other four; 2026-12-15: still `null` | `blueprint-quirks.py` |
+| `POST /build-sources/{id}/builds` → `queuedServices` | Missing. The spec added it, as required, on 2026-12-14. | 2026-12-15: missing from a `201` that had `deploys` and `skippedServices` | `build-source-quirks.py` |
 | Deploy `commit` (every deploy endpoint) | `null` on an image-backed service's deploys, beside an `image` object. The spec has it optional but not nullable. | 2026-12-13: every deploy of an nginx image service | `deploy-quirks.py` (marks it `nullable`) |
-| `GET /workflows`, `GET /workflowversions`, `GET /tasks` (the whole body) | `null` instead of `[]` when the workspace has none | 2026-12-12; 2026-12-13: `null` on an empty workspace (`/task-runs`, `/flows`, `/flow-runs` send `[]`) | `workflow-quirks.py` |
+| `GET /workflows`, `GET /workflowversions`, `GET /tasks` (the whole body) | `null` instead of `[]` when the workspace has none | 2026-12-12; 2026-12-13: `null` on an empty workspace (`/task-runs`, `/flows`, `/flow-runs` send `[]`); 2026-12-15: `GET /workflows` now sends `[]`, the other two still `null` | `workflow-quirks.py` |
 
 For object properties, these patches drop the field from `required` without marking it `nullable`.
 Many generators decode a missing property and an explicit `null` the same way, and that's all these
@@ -84,8 +85,8 @@ so `stream-quirks.py`, `metrics-quirks.py` and `workflow-quirks.py` mark the res
 Since fixed in the spec (checked against `upstream.json` on 2026-12-12): three schemas used to list
 a property in `required` without defining it, so generators silently dropped it.
 
-- `postgresDetail.project`. The spec no longer requires it, and the API still doesn't send it, so
-  the `project` entry in `relax-nullable.py` is now a no-op.
+- `postgresDetail.project`. The spec no longer requires it, and the API still doesn't send it. The
+  `project` entry in `relax-nullable.py` did nothing after that, so it was removed on 2026-12-14.
 - `serviceEventWithCursor.cursor`. It's now defined and required, so generated clients can page
   `GET /services/{id}/events` with cursors like any other list.
 - The metrics datapoint's `unit`. Datapoints now require only `timestamp` and `value`; the unit is
@@ -133,12 +134,18 @@ The general rule (treat response enums as open) covers these and any others.
 
 | Operation | Spec says | API returns | Live | Fix |
 |---|---|---|---|---|
-| `GET /env-groups` | A bare array of `envGroupMeta` | The usual cursor envelope, `[{"cursor", "envGroup": {...}}]`, like every other list | 2026-12-13: still the envelope | `envelope-env-groups.py` |
-| `GET /metrics/bandwidth-sources` | `{data: [...]}` with a labels object and integer timestamps | The same top-level array of series as every other metrics endpoint: `[{labels: [{field, value}], values: [{timestamp, value}], unit}]` | 2026-12-13: still the array |  `metrics-quirks.py` |
 | `POST /services/{id}/headers` | `{"headers": header}` | The bare header object | 2026-12-13: still bare. A validator can't catch it, because the spec doesn't require `headers` | **Client code**: read the bare object, or re-read the list |
 | `PATCH /services/{id}/routes/{routeId}` | `{"headers": route}` (the key looks copied from the headers endpoint) | The bare route object | 2026-12-13: still bare | **Client code**, as above |
 | `PUT /services/{id}/secret-files/{name}` | A secret file | An env-var shape, `{"key", "value"}` | 2026-12-13: now a secret file, `{name, content}`, so this looks fixed | **Client code** until confirmed again: don't rely on the body; use what you sent |
 | `GET /task-runs/events` (server-sent events) | A small event object | The whole task run, the same shape as `GET /task-runs/{id}` | 2026-11 | **Client code**: decode only `id` and `status` |
+
+Since fixed in the spec (published 2026-12-14, in Render's `api` PR #41674), so their patches were
+removed:
+
+- `GET /env-groups` was described as a bare array of `envGroupMeta`. The API sends the usual cursor
+  envelope, `[{"cursor", "envGroup": {...}}]`, and the spec now says so (`envGroupWithCursor`).
+- `GET /metrics/bandwidth-sources` was described as `{data: [...]}` with a labels object and integer
+  timestamps. The spec now gives it the same array of series as every other metrics endpoint.
 
 `deployWithCursor` marks neither `deploy` nor `cursor` as required, though the API always sends
 both. That isn't wrong, but it makes generated types needlessly optional. (2026-08)
@@ -151,7 +158,6 @@ error handling the spec documents for that operation.
 
 | Operation | Spec | API | Live | Fix |
 |---|---|---|---|---|
-| `GET /disks/{diskId}/snapshots` | `201` (on a GET) | `200` | 2026-11 | `disk-quirks.py` |
 | `PUT /services/{id}/secret-files/{name}` | `201` | `200` | 2026-12-13: still `200` | **Client code**: accept any 2xx |
 | `PUT /build-sources/{id}/secret-files/{name}` | `201` | `200`, like the service endpoint | 2026-12-13 | **Client code**: accept any 2xx |
 | `DELETE /build-sources/{id}` while a service is connected | not documented (`204`, `400`, `401`, `403`, `404`, `429`, `500`) | `409` "cannot delete build source while 1 service(s) are still connected; disconnect them first" | 2026-12-13 | **Client code**: delete or disconnect the services first, or handle a `409` |
@@ -164,7 +170,11 @@ error handling the spec documents for that operation.
 | `DELETE /environments/{id}` on a project's last environment | a refusal should be a `4xx` | `500 internal server error`. Deleting the project afterwards works and removes the environment. | 2026-12-13 | **Client code**: delete the project instead of its last environment |
 | Most operations, with a key that lacks access | `403` not documented on most operations (e.g. `GET /build-sources`, the Postgres `connection-info`, `credentials`, `export` and `query/*` endpoints) | `403` | 2026-12-13 | **Client code**: treat `403` as a permissions error on any operation |
 | `GET /metrics-stream/{ownerId}`, `PUT /metrics-stream/{ownerId}`, `DELETE /metrics-stream/{ownerId}`, `GET /metrics/cpu`, `GET /metrics/cpu-limit`, `GET /metrics/cpu-target`, `GET /metrics/memory`, `GET /metrics/memory-limit`, `GET /metrics/memory-target`, `GET /metrics/http-requests`, `GET /metrics/http-latency`, `GET /metrics/bandwidth`, `GET /metrics/bandwidth-sources`, `GET /metrics/disk-usage`, `GET /metrics/disk-capacity`, `GET /metrics/instance-count`, `GET /metrics/active-connections`, `GET /metrics/postgres-load`, `GET /metrics/replication-lag`, `GET /metrics/postgres-replication-slot-lag`, `GET /metrics/postgres-replication-slot-retained-wal`, `GET /metrics/postgres-replication-slot-active`, `GET /metrics/postgres-database-size`, `GET /metrics/postgres-transaction-id-exhaustion`, `GET /metrics/postgres-transaction-id-exhaustion-limit`, `GET /metrics/filters/application`, `GET /metrics/filters/http`, `GET /metrics/filters/path`, `GET /metrics/task-runs-queued`, `GET /metrics/task-runs-completed` | `429` not documented on these 30 operations, the metrics, metrics filter and metrics stream endpoints; every other operation documents it | `429` when rate-limited | 2026-12-13: `GET /metrics/memory-limit`, once, during a read-only crawl; the retry got `200` | **Client code**: treat `429` as rate limiting on any operation, wait and retry |
+| `GET /metrics/filters/path` | `200`, `400`, `404`, `500` | `503` "failed to query loki: log retrieval is currently unavailable" | 2026-12-15: once during a read-only crawl, on one service; the next service got `200` | **Client code**: treat `503` as temporary on any operation, and retry |
 | `GET /services/{id}/instances` on a cron job | not documented (`200`, `401`, `404`, `429`, `500`, `503`) | `400` "cannot list instances for cronjobs" | 2026-12-12 | **Client code**: don't list instances for cron jobs, or handle a `400` |
+
+Since fixed in the spec (published 2026-12-14): `GET /disks/{diskId}/snapshots` was documented as
+`201`. It's now `200`, which is what the API sends, so `disk-quirks.py` was removed.
 
 Since fixed in the spec: `POST /environments/{id}/resources` used to be documented as `200` while
 the API sent `201`; the spec now says `201`. `POST /services/{id}/deploys` documents both of its
@@ -178,7 +188,6 @@ successes, `201` for a new deploy and `202` when there's nothing to build, so ha
 | Metrics `statusCode` filter | Documented as a repeatable string, but parsed as one integer, so repeating it gets a `400` | Read from the API's behaviour, not tested live | **Client code**: send at most one |
 | Query parameters with `format: float` (e.g. `quantile`) | Not a Render bug, but some generators send a 32-bit float widened to 64 bits (`0.949999988…`). Render tolerates it. | 2026-11 | `number-params.py` (drops `format`) |
 | `GET /metrics/filters/http` | The recommended `resource` parameter gets `400 resource is not a valid field`. Only the deprecated `service` works. | 2026-12-12: still rejected | `metrics-quirks.py` (drops `resource`, un-deprecates `service`) |
-| `GET /metrics/filters/path` | `startTime`, `endTime` and `resolutionSeconds` each get a `400`. The endpoint uses the latest 5,000 log lines, so a window means nothing. | 2026-11 | `metrics-quirks.py` (drops them) |
 | `GET /metrics/task-runs-queued`, `/metrics/task-runs-completed` | Every request gets `400 does not support aggregation method NONE` unless it has `aggregationMethod=SUM`, which the spec doesn't declare | 2026-11 | `metrics-quirks.py` (adds it as required) |
 | Same two endpoints | `resource` is documented as a task ID, but a task ID returns zeros. A workflow ID returns counts, which include the workflow's flow runs. | 2026-11 | `metrics-quirks.py` (fixes the description) |
 | `GET /metrics/bandwidth` | Declares no `resolutionSeconds`, and sending one is a `400`. Render picks the buckets, so an hour can come back as a single point. | 2026-08 | Spec is right; don't send it |
@@ -187,6 +196,10 @@ successes, `201` for a new deploy and `202` when there's nothing to build, so ha
 | `GET /logs`, `GET /logs/values` | `resource` is optional in the spec, but a request with only `ownerId` gets `400 must specify at least one resource in filters` | 2026-12-13 | **Client code**: always send at least one `resource` |
 | `GET /metrics/http-latency` | `quantile` is optional in the spec, but a request without it gets `400 required parameter [quantile] not present`. With one, the `200` body matches the spec | 2026-12-13 | **Client code**: always send a `quantile` |
 | `PUT /metrics-stream/{ownerId}` | `token` is optional in the spec, but creating a stream without one gets `400 token is required when creating a metric stream` | 2026-12-14 | **Client code**: always send a `token` when creating |
+
+Since fixed in the spec (published 2026-12-14): `GET /metrics/filters/path` declared `startTime`,
+`endTime` and `resolutionSeconds`, and each got a `400`. The spec no longer declares them, so
+`metrics-quirks.py` no longer drops them.
 
 ## G. Unions without a discriminator
 

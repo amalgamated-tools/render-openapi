@@ -25,7 +25,7 @@ RELAXATIONS = {
     # every Key Value instance in the sample workspace, which left both datastore tabs showing
     # "Render returned data this version of the app doesn't understand" instead of a list.
     "postgres": ["ipAllowList"],
-    "postgresDetail": ["ipAllowList", "project"],  # `project` is simply absent on an unprojected database
+    "postgresDetail": ["ipAllowList"],
     "keyValue": ["ipAllowList"],
     "keyValueDetail": ["ipAllowList"],
 }

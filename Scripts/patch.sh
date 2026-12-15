@@ -40,11 +40,6 @@ echo "==> Ordering undiscriminated oneOf members"
 # (cron job vs background worker) where the spec's order is wrong.
 python3 "$DIR/order-oneof.py" "$SPEC"
 
-echo "==> Giving GET /env-groups its cursor envelope"
-# The spec says the response is a bare array of envGroupMeta; the live API returns the usual
-# {envGroup, cursor} envelope, whose shape the strict decoder rejects outright. See the script.
-python3 "$DIR/envelope-env-groups.py" "$SPEC"
-
 echo "==> Making event details free-form"
 # `details` is an undiscriminated oneOf whose empty members match everything, so the generated
 # decoder silently drops every field. A free-form object keeps them. See the script.
@@ -74,19 +69,14 @@ echo "==> Making maintenance run states free text"
 # A run state the spec doesn't list would fail every run in the workspace. See the script.
 python3 "$DIR/maintenance-quirks.py" "$SPEC"
 
-echo "==> Correcting the disk snapshot list's success status"
-# The spec says GET /disks/{diskId}/snapshots answers 201; the live API answers 200, which the
-# generated client would treat as undocumented. See the script.
-python3 "$DIR/disk-quirks.py" "$SPEC"
-
 echo "==> Letting an image deploy's commit be null"
 # Image-backed services' deploys send "commit": null, which the spec doesn't allow. See the script.
 python3 "$DIR/deploy-quirks.py" "$SPEC"
 
 echo "==> Correcting the metrics endpoints the spec misdescribes"
-# bandwidth-sources returns the ordinary time-series array, not the envelope the spec describes;
-# the filter endpoints reject parameters the spec declares (and require one it deprecates). See
-# the script.
+# The filter endpoints reject a parameter the spec declares (and require one it deprecates),
+# /metrics/filters/path can answer null, and the task-run metrics need an aggregation method the
+# spec doesn't declare. See the script.
 python3 "$DIR/metrics-quirks.py" "$SPEC"
 
 echo "==> Letting empty workflow lists and a task run without results decode"
