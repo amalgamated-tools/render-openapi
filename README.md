@@ -25,12 +25,15 @@ gets the same fixes. It's the shared input for:
 | `Scripts/rust-spec.py` | Derives `openapi-rust.json` from `openapi.json`. The docstring lists each edit. |
 | `openapi-ruby.json` | `openapi.json` with the one edit [openapi-generator](https://openapi-generator.tech)'s Ruby client needs. Generate Ruby clients from this. |
 | `Scripts/ruby-spec.py` | Derives `openapi-ruby.json` from `openapi.json`. |
+| `openapi-kotlin.json` | `openapi.json` with the edits openapi-generator's Kotlin client needs. Generate Kotlin clients from this. |
+| `Scripts/kotlin-spec.py` | Derives `openapi-kotlin.json` from `openapi.json`. The docstring lists each edit. |
 | `Scripts/*.py` | One patch each. The docstring says what it fixes and how it was found. |
 | `Scripts/patch.sh` | Applies the patches, in order, to a spec file. |
 | `Scripts/update.sh` | Downloads the live spec into `upstream.json` and rebuilds `openapi.json`. |
-| `Scripts/check.sh` | Confirms `openapi.json`, `openapi-rust.json` and `openapi-ruby.json` are exactly what the scripts produce, and that the patches are idempotent. |
+| `Scripts/check.sh` | Confirms `openapi.json` and each language variant are exactly what the scripts produce, and that the patches are idempotent. |
 | `Scripts/rust-check.sh` | Generates a Rust client from `openapi-rust.json` with progenitor and runs `cargo check` on it. |
 | `Scripts/ruby-check.sh` | Generates a Ruby client from `openapi-ruby.json` with openapi-generator, loads it, and decodes task and flow runs with each form of `input`. |
+| `Scripts/kotlin-check.sh` | Generates a Kotlin client from `openapi-kotlin.json` with openapi-generator, compiles it, and checks that it decodes and serializes what `Scripts/kotlin-spec.py` changes. |
 | `conformance/` | Calls the live API and reports which patches are still needed, what's drifted, and what breaks the official SDK. See its README. |
 
 ## Using it
@@ -70,8 +73,19 @@ from `openapi.json` in one way: the task and workflow run `input` field, an arra
 free-form instead of a `oneOf`. openapi-generator's Ruby client rejects an array there and decodes
 it as `nil`. Check whether the value is an `Array` or a `Hash` yourself.
 
-Releases are tagged by date. A new one is published whenever `openapi.json`, `openapi-rust.json` or `openapi-ruby.json`
-changes on `main`,
+For Kotlin, download `openapi-kotlin.json` and generate with openapi-generator's `kotlin` generator
+and `enumUnknownDefaultCase=true`; `Scripts/kotlin-check.sh` has the exact command. It differs from
+`openapi.json` in four ways:
+
+- The run `input` field is free-form, as for Ruby.
+- An open enum (an enum or any string) is just the enum. With `enumUnknownDefaultCase=true`, a
+  value Render adds later decodes as `unknown_default_open_api` instead of failing.
+- A union of object types, such as a service's `serviceDetails`, is one object with every member's
+  fields, and requires only the fields every member requires.
+- Schema defaults are moved into the descriptions. The generated client would otherwise send a
+  default for every field the caller leaves out, so an update would reset fields to their defaults.
+
+Releases are tagged by date. A new one is published whenever `openapi.json` or a language variant changes on `main`,
 whether from an upstream change or a new patch. The release notes list the operations added and
 removed since the previous release.
 
@@ -114,6 +128,7 @@ to `Scripts/patch.sh`, then rebuild:
 cp upstream.json openapi.json && Scripts/patch.sh openapi.json
 Scripts/rust-spec.py openapi.json openapi-rust.json
 Scripts/ruby-spec.py openapi.json openapi-ruby.json
+Scripts/kotlin-spec.py openapi.json openapi-kotlin.json
 Scripts/check.sh
 ```
 
@@ -128,8 +143,9 @@ rustup toolchain install nightly --profile minimal --component rustfmt
 Scripts/rust-check.sh
 ```
 
-CI also runs `Scripts/ruby-check.sh`, which needs only Docker; it pins the openapi-generator and Ruby
-images it uses.
+CI also runs `Scripts/ruby-check.sh` and `Scripts/kotlin-check.sh`, which need only Docker; they pin
+the images they use. The Kotlin check's Gradle build downloads the client's dependencies from Maven
+Central.
 
 ## License
 

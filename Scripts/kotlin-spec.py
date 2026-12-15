@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Derive openapi-kotlin.json, a copy of openapi.json for openapi-generator's Kotlin client.
+
+Usage: Scripts/kotlin-spec.py <openapi.json> <openapi-kotlin.json>
+
+Generate with openapi-generator's `kotlin` generator, its default Moshi serializer, and
+`enumUnknownDefaultCase=true`; Scripts/kotlin-check.sh shows the exact command. openapi.json stays
+the shared input for every SDK. These edits live in a separate file because they drop type
+information other generators use.
+
+Found by generating with openapi-generator 7.28.0 and decoding every 2xx response recorded by the
+conformance harness (5,561 responses over 216 operations). From openapi.json, 15 operations failed.
+
+1. A `oneOf` of a free-form array and a free-form object loses its `oneOf`, the same edit as
+   Scripts/ruby-spec.py (the task and flow run `input` fields). Moshi expected an object, so
+   `"input": [7]` failed to decode.
+
+2. An open enum, an `anyOf` of a string enum and a plain string, becomes the enum. The generator
+   makes an empty class of the `anyOf`, which can't hold the string Render sends (sandbox `plan`).
+   With `enumUnknownDefaultCase=true`, a value Render adds later decodes to
+   `unknown_default_open_api` instead of failing, which also opens every closed enum.
+
+3. A `oneOf` or `anyOf` whose members are all objects becomes one object. The generator already
+   merges such a union into one class, but makes a field required when any member requires it.
+   A static site's `serviceDetails` has no `env`, so every service list failed to decode, and
+   creating a web service required a cron job's `schedule`. The merged object has every member's
+   properties and requires only those every member requires. Where members declare a
+   property differently, the declarations are merged the same way: objects as above, string enums
+   to the union of their values, and strings to a plain string if any member has no enum. Any other
+   disagreement stops the script, so a new one is noticed rather than guessed at.
+
+4. Every schema `default` moves into the description, unless that already mentions a default. The generator makes a default the Kotlin
+   parameter's default value, and Moshi sends it, so leaving a field out sends the default instead
+   of nothing. `PATCH /services/{serviceId}` would then reset `pullRequestPreviewsEnabled` and
+   `maxShutdownDelaySeconds` on every update, and a merged union would send one service type's
+   default to another (the web service's `region` to a static site). Render applies its own
+   defaults to fields left out, so nothing is lost. This runs first, so edit 3 sees no defaults.
+
+Deterministic, and running it on its own output changes nothing.
+"""
+import copy
+import importlib.util
+import json
+import os
+import sys
+
+# Edit 1 is ruby-spec.py's; load it from there so the two can't drift.
+_spec = importlib.util.spec_from_file_location(
+    "ruby_spec", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ruby-spec.py"))
+ruby_spec = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ruby_spec)
+
+# Keys that say nothing about a value's shape, ignored when comparing two declarations.
+ANNOTATIONS = {"description", "default", "example", "examples", "title"}
+
+
+class Spec:
+    def __init__(self, doc):
+        self.doc = doc
+
+    def resolve(self, node):
+        seen = set()
+        while isinstance(node, dict) and "$ref" in node:
+            ref = node["$ref"]
+            if ref in seen or not ref.startswith("#/"):
+                raise SystemExit(f"can't resolve {ref}")
+            seen.add(ref)
+            target = self.doc
+            for part in ref[2:].split("/"):
+                target = target[part.replace("~1", "/").replace("~0", "~")]
+            node = target
+        return node
+
+    def object_members(self, node):
+        """The object schemas a union is made of, with nested unions flattened, or None."""
+        members = node.get("oneOf") or node.get("anyOf")
+        if not isinstance(members, list) or not members:
+            return None
+        out = []
+        for member in members:
+            schema = self.resolve(member)
+            if not isinstance(schema, dict):
+                return None
+            nested = self.object_members(schema)
+            if nested is not None:
+                out.extend(nested)
+            elif schema.get("type") == "object" or "properties" in schema:
+                if {"oneOf", "anyOf", "allOf"} & set(schema):
+                    return None
+                out.append(schema)
+            else:
+                return None
+        return out
+
+
+def shape(schema):
+    if isinstance(schema, dict):
+        return {k: shape(v) for k, v in schema.items() if k not in ANNOTATIONS}
+    if isinstance(schema, list):
+        return [shape(v) for v in schema]
+    return schema
+
+
+def merge_objects(spec, members, where):
+    names = []
+    candidates = {}
+    for member in members:
+        for name, prop in member.get("properties", {}).items():
+            if name not in candidates:
+                names.append(name)
+                candidates[name] = []
+            candidates[name].append(prop)
+    properties = {}
+    for name in names:
+        props = [copy.deepcopy(p) for p in candidates[name]]
+        if all(shape(p) == shape(props[0]) for p in props):
+            properties[name] = props[0]
+        else:
+            properties[name] = merge_declarations(spec, props, f"{where}/properties/{name}")
+    merged = {"type": "object", "properties": properties}
+    required = [r for r in members[0].get("required", []) if all(r in m.get("required", []) for m in members)]
+    if required:
+        merged["required"] = required
+    return merged
+
+
+def merge_declarations(spec, props, where):
+    described = next((p["description"] for p in props if isinstance(p, dict) and "description" in p), None)
+    resolved = [spec.resolve(p) for p in props]
+    objects = []
+    for schema in resolved:
+        members = spec.object_members(schema) if isinstance(schema, dict) else None
+        if members is not None:
+            objects.extend(members)
+        elif isinstance(schema, dict) and (schema.get("type") == "object" or "properties" in schema):
+            objects.append(schema)
+        else:
+            objects = None
+            break
+    if objects:
+        merged = merge_objects(spec, objects, where)
+    elif all(isinstance(s, dict) and s.get("type") == "string" and not ({"oneOf", "anyOf", "allOf"} & set(s))
+             for s in resolved):
+        merged = {"type": "string"}
+        if all("enum" in s for s in resolved):
+            merged["enum"] = []
+            for s in resolved:
+                merged["enum"] += [v for v in s["enum"] if v not in merged["enum"]]
+    else:
+        raise SystemExit(f"{where}: members declare this property in ways kotlin-spec.py can't merge")
+    if described is not None:
+        merged = {"description": described, **merged}
+    return merged
+
+
+# Keys whose value maps names to schemas or other objects, so a `default` key in it is a name.
+NAME_MAPS = {"properties", "patternProperties", "schemas", "responses", "parameters", "headers",
+             "examples", "content", "paths", "callbacks", "links", "requestBodies", "securitySchemes"}
+
+
+def move_defaults(node, path, parent, moved):
+    if isinstance(node, dict):
+        if parent not in NAME_MAPS and "default" in node:
+            value = json.dumps(node.pop("default"), ensure_ascii=False)
+            note = f"Render's default: `{value}`."
+            described = node.get("description", "")
+            if "default" not in described.lower():
+                node["description"] = f"{described.rstrip()}\n\n{note}" if described else note
+            moved.append(path)
+        for key, value in node.items():
+            move_defaults(value, f"{path}/{key}", key, moved)
+    elif isinstance(node, list):
+        for i, value in enumerate(node):
+            move_defaults(value, f"{path}/{i}", None, moved)
+
+
+def close_open_enums(node, path, changed):
+    if isinstance(node, dict):
+        members = node.get("anyOf")
+        if (isinstance(members, list) and len(members) == 2
+                and all(isinstance(m, dict) and m.get("type") == "string" for m in members)
+                and sorted("enum" in m for m in members) == [False, True]
+                and all(set(m) <= {"type", "enum", "description", "x-enum-varnames"} for m in members)):
+            enum = next(m for m in members if "enum" in m)
+            del node["anyOf"]
+            node["type"] = "string"
+            node["enum"] = enum["enum"]
+            if "x-enum-varnames" in enum:
+                node["x-enum-varnames"] = enum["x-enum-varnames"]
+            changed.append(path)
+        for key, value in node.items():
+            close_open_enums(value, f"{path}/{key}", changed)
+    elif isinstance(node, list):
+        for i, value in enumerate(node):
+            close_open_enums(value, f"{path}/{i}", changed)
+
+
+def merge_object_unions(spec, node, path, changed):
+    if isinstance(node, dict):
+        members = spec.object_members(node)
+        if members is not None:
+            merged = merge_objects(spec, members, path)
+            for key in ("oneOf", "anyOf", "type", "properties", "required"):
+                node.pop(key, None)
+            node.update(merged)
+            changed.append(path)
+        for key, value in node.items():
+            merge_object_unions(spec, value, f"{path}/{key}", changed)
+    elif isinstance(node, list):
+        for i, value in enumerate(node):
+            merge_object_unions(spec, value, f"{path}/{i}", changed)
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__.split("\n\n")[1])
+    with open(sys.argv[1]) as f:
+        doc = json.load(f)
+    dropped, opened, merged, moved = [], [], [], []
+    for key in ("paths", "components"):
+        move_defaults(doc.get(key), f"#/{key}", key, moved)
+    ruby_spec.drop_free_form_unions(doc, "#", dropped)
+    close_open_enums(doc, "#", opened)
+    merge_object_unions(Spec(doc), doc, "#", merged)
+    for label, paths in (("default moved to description", moved), ("free-form oneOf dropped", dropped), ("open enum made an enum", opened),
+                         ("object union merged", merged)):
+        for path in paths:
+            print(f"{label}: {path}")
+    with open(sys.argv[2], "w") as f:
+        json.dump(doc, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+
+
+if __name__ == "__main__":
+    main()
