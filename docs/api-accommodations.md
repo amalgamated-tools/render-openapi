@@ -63,6 +63,7 @@ The spec marks these required and non-nullable. A strict decoder fails the whole
 | `postgres.ipAllowList`, `postgresDetail.ipAllowList`, `keyValue.ipAllowList`, `keyValueDetail.ipAllowList` | `null` when external access is off | 2026-12-12: now `[]`, so this looks fixed | `relax-nullable.py` |
 | `GET /logs` → `logs` | `null` when the window has no entries | 2026-12-12: now `[]`, so this looks fixed | `relax-nullable.py` |
 | `GET /task-runs/{id}` → `results` | `null` for any run that returned nothing: failed, canceled, pending or running | 2026-11; Render merged a server fix on 2026-12-14 (`api` PR #41674), not checked live since | `workflow-quirks.py` |
+| `POST /task-runs` → `results` | `null` on the new run, which is always pending | 2026-12-13 and 2026-12-14: all 10 successful creates the harness recorded; not checked since #41674 | `workflow-quirks.py` |
 | `GET /task-runs/{id}` → `attempts[].results` | `null` on every attempt, even on a completed run whose top-level `results` holds the value | 2026-12-13: a completed `square(7)` run (top-level `[49]`) and a canceled `wait` run | `workflow-quirks.py` |
 | Webhook `eventFilter` | `null` when the webhook gets every event | 2026-12-15: no longer `null`, including the 2 older webhooks in the long-lived workspace that used to return it, so this looks fixed | `webhook-quirks.py` |
 | `GET /logs/streams/resource` (the whole body) | `null` instead of `[]` when nothing matches | 2026-12-15: now `[]`, so this looks fixed | `stream-quirks.py` |
