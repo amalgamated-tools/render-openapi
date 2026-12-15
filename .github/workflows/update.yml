@@ -4,8 +4,8 @@ name: Spec update
 # downloads it, re-applies the patches and, if anything changed, opens (or refreshes) a pull request
 # on the spec-update branch. Merging it publishes a release that the SDKs pick up.
 #
-# A PR opened with GITHUB_TOKEN doesn't trigger CI, so this job runs the same check itself and
-# reports the result in the PR body.
+# A PR opened with GITHUB_TOKEN doesn't trigger CI, so this job runs the same checks itself (the
+# reproducibility check and the Rust client check) and reports the results in the PR body.
 on:
   schedule:
     - cron: '0 12 * * *' # daily, 12:00 UTC
@@ -21,6 +21,7 @@ concurrency:
 
 env:
   BRANCH: spec-update
+  PROGENITOR_VERSION: 0.17.1 # keep in step with ci.yml
 
 # Explicit `bash` adds pipefail; the default shell is `bash -e`, under which a failing command piped
 # into `tee` or `grep` would read as a success.
@@ -63,11 +64,36 @@ jobs:
         continue-on-error: true
         run: Scripts/check.sh
 
+      # The same Rust check as ci.yml's `rust` job, which doesn't run on this PR either.
+      # Every Rust step is non-blocking, setup included, so a failed install is reported in the PR
+      # body as a failed Rust check instead of stopping the PR from opening.
+      - uses: actions/cache@v4
+        if: steps.diff.outputs.changed == 'true'
+        id: progenitor
+        continue-on-error: true
+        with:
+          path: ~/.cargo/bin/cargo-progenitor
+          key: cargo-progenitor-${{ env.PROGENITOR_VERSION }}-${{ runner.os }}
+      - name: Rust check
+        id: rust
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
+        env:
+          CACHE_HIT: ${{ steps.progenitor.outputs.cache-hit }}
+        run: |
+          if [ "$CACHE_HIT" != true ]; then
+            cargo install cargo-progenitor --version "$PROGENITOR_VERSION" --locked
+          fi
+          # progenitor formats its output with unstable rustfmt options, which only nightly rustfmt accepts.
+          rustup toolchain install nightly --profile minimal --component rustfmt
+          Scripts/rust-check.sh
+
       - name: Open or update the pull request
         if: steps.diff.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           CHECK_OUTCOME: ${{ steps.check.outcome }}
+          RUST_OUTCOME: ${{ steps.rust.outcome }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
@@ -75,11 +101,10 @@ jobs:
           git add -A && git commit -qm "Re-vendor the Render spec"
           git push -f origin "$BRANCH"
 
-          if [ "$CHECK_OUTCOME" = success ]; then
-            result="Passed."
-          else
-            result="**Failed.** See the [workflow run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
-          fi
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          outcome() {
+            if [ "$1" = success ]; then echo "Passed."; else echo "**Failed.** See the [workflow run]($run_url)."; fi
+          }
           {
             echo "Render's live OpenAPI spec differs from the committed copy. This re-vendors it and re-applies the patches."
             echo
@@ -95,7 +120,11 @@ jobs:
             echo
             echo "### Reproducibility check"
             echo
-            echo "$result"
+            outcome "$CHECK_OUTCOME"
+            echo
+            echo "### Rust client generates and compiles"
+            echo
+            outcome "$RUST_OUTCOME"
             echo
             echo "Merging publishes a new release; render-swift and the other SDKs pick it up from there."
           } > "$RUNNER_TEMP/body.md"

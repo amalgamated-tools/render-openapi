@@ -20,7 +20,7 @@ jobs:
     name: Rust client generates and compiles
     runs-on: ubuntu-latest
     env:
-      PROGENITOR_VERSION: 0.17.1
+      PROGENITOR_VERSION: 0.17.1 # keep in step with update.yml
     steps:
       - uses: actions/checkout@v5
       - uses: actions/cache@v4

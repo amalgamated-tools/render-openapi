@@ -596,18 +596,19 @@ def test_body_quirk_excuses_only_named_errors(errors, documented):
     assert check.is_documented(BODY, 201, errors, [r"^/x 'headers' is a required property$"]) is documented
 
 
-# An undeclared success is judged through Judge.judge(), body included.
-SECRET_FILE = "/services/{serviceId}/secret-files/{envVarKey}"
+# An undeclared success is judged through Judge.judge(), body included. POST .../headers declares
+# only 201, so a 200 stands in for any success the spec leaves out.
+HEADERS = "/services/{serviceId}/headers"
 PATCHED = check.Judge(json.loads((lib.ROOT / "openapi.json").read_text()))
 
 
 @pytest.mark.parametrize("kind,body,content_type,body_errors", [
-    ("json", {"name": "a", "content": "b"}, "application/json", []),
+    ("json", {"id": "a", "path": "/*", "name": "b", "value": "c"}, "application/json", []),
     ("empty", None, None, ["empty body where the spec declares one"]),
     ("text", "<html>", "text/html", ["non-JSON body (text/html)"]),
 ])
 def test_undeclared_success_status_still_checks_the_body(kind, body, content_type, body_errors):
-    ex = {"template": SECRET_FILE, "method": "put", "status": 200, "bodyKind": kind, "body": body,
+    ex = {"template": HEADERS, "method": "post", "status": 200, "bodyKind": kind, "body": body,
           "contentType": content_type}
     errors = PATCHED.judge(ex)
     assert errors[0]["message"].startswith("status 200 not declared")
@@ -615,15 +616,15 @@ def test_undeclared_success_status_still_checks_the_body(kind, body, content_typ
     assert check.is_documented(STATUS_200, 200, errors) is (not body_errors)
 
 
-# GET /services/{serviceId}/instances doesn't declare 400; Render returns one for cron jobs.
+# GET /services/{serviceId}/secret-files doesn't declare 400, so it stands in for any undeclared error.
 @pytest.mark.parametrize("kind,body,content_type,body_ok", [
-    ("json", {"id": "x", "message": "cannot list instances for cronjobs"}, "application/json", True),
+    ("json", {"id": "x", "message": "invalid cursor"}, "application/json", True),
     ("empty", None, None, False),
     ("text", "<html>", "text/html", False),
     ("json", ["not", "an", "error"], "application/json", False),
 ])
 def test_undeclared_error_status_still_checks_the_body(kind, body, content_type, body_ok):
-    ex = {"template": "/services/{serviceId}/instances", "method": "get", "status": 400, "bodyKind": kind,
+    ex = {"template": "/services/{serviceId}/secret-files", "method": "get", "status": 400, "bodyKind": kind,
           "body": body, "contentType": content_type}
     errors = PATCHED.judge(ex)
     assert errors[0]["message"].startswith("status 400 not declared")
