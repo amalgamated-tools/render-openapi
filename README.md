@@ -30,7 +30,7 @@ gets the same fixes. It's the shared input for:
 | `Scripts/update.sh` | Downloads the live spec into `upstream.json` and rebuilds `openapi.json`. |
 | `Scripts/check.sh` | Confirms `openapi.json`, `openapi-rust.json` and `openapi-ruby.json` are exactly what the scripts produce, and that the patches are idempotent. |
 | `Scripts/rust-check.sh` | Generates a Rust client from `openapi-rust.json` with progenitor and runs `cargo check` on it. |
-| `Scripts/ruby-check.sh` | Generates a Ruby client from `openapi-ruby.json` with openapi-generator, loads it, and decodes a task run with each form of `input`. |
+| `Scripts/ruby-check.sh` | Generates a Ruby client from `openapi-ruby.json` with openapi-generator, loads it, and decodes task and flow runs with each form of `input`. |
 | `conformance/` | Calls the live API and reports which patches are still needed, what's drifted, and what breaks the official SDK. See its README. |
 
 ## Using it
