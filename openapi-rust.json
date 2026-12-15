@@ -20472,7 +20472,8 @@
                     },
                     "results": {
                       "type": "array",
-                      "items": {}
+                      "items": {},
+                      "nullable": true
                     },
                     "error": {
                       "type": "string",
@@ -20658,7 +20659,8 @@
                     },
                     "results": {
                       "type": "array",
-                      "items": {}
+                      "items": {},
+                      "nullable": true
                     },
                     "error": {
                       "type": "string",

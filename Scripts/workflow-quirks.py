@@ -14,7 +14,9 @@ there, so they're left alone.
 The spec marks `results` as a required array. The live API sends `"results": null` for any run that
 didn't return a value: a failed run, a canceled one, and one still pending or running. A required
 array can't decode `null`, so the generated client threw on exactly the runs most worth looking at.
-Dropping `results` from `required` makes it optional, and the generated decoder reads `null` as nil.
+Dropping `results` from `required` lets Render leave it out, and marking it `nullable` lets it be
+`null`: in OpenAPI 3.0 an optional property still can't be `null`, and some generators and
+validators hold to that.
 
 Measured 2026-11 against a sample workflow: a failed run (4 attempts) returned `"results": null`;
 a succeeded one returned `[49]`. `POST /task-runs` answers with the new run, still pending, so its
@@ -56,7 +58,10 @@ def main():
         required = schema.get("required", [])
         if "results" in required:
             required.remove("results")
-        elif "results" not in schema.get("properties", {}):
+        results = schema.get("properties", {}).get("results")
+        if isinstance(results, dict):
+            results["nullable"] = True
+        else:
             print(f"  warn: {op} has no `results`, spec may have changed", file=sys.stderr)
         attempt = schema.get("properties", {}).get("attempts", {}).get("items", {}).get("properties", {})
         if "results" in attempt:

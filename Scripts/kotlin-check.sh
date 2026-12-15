@@ -36,6 +36,7 @@ printf "\napply plugin: 'application'\napplication { mainClass = 'smoke.SmokeKt'
 cat >"$client/src/main/kotlin/smoke/Smoke.kt" <<'KOTLIN'
 package smoke
 
+import com.render.client.apis.SandboxesApi
 import com.render.client.apis.ServicesApi
 import com.render.client.apis.WorkflowTasksApi
 import com.render.client.infrastructure.Serializer
@@ -46,6 +47,11 @@ import java.lang.reflect.Type
 fun returnType(api: Class<*>, name: String): Type = api.methods.first { it.name == name }.genericReturnType
 
 fun check(ok: Boolean, what: String) { if (!ok) throw IllegalStateException(what) }
+
+// Follows Kotlin properties by name, so the test reads one decoded field, not the whole response.
+fun field(value: Any?, vararg names: String): Any? = names.fold(value) { v, name ->
+    v!!.javaClass.getMethod("get" + name.replaceFirstChar { it.uppercase() }).invoke(v)
+}
 
 fun main() {
     val moshi = Serializer.moshi
@@ -62,7 +68,18 @@ fun main() {
         }
     }
 
-    // Edits 2 and 3: a static site has no `env`, and a plan Render adds later still decodes.
+    // Edit 2: a sandbox's `plan` is an open enum. A known plan decodes to its case, and one Render
+    // adds later to unknown_default_open_api. Shaped like the spec's own create-sandbox example.
+    for ((plan, expected) in listOf("standard" to "standard", "plan_render_adds_later" to "unknown_default_open_api")) {
+        val body = """{"id":"sbx-1","status":"running","plan":"$plan","networkPolicy":{"type":"deny-all"},"region":"oregon",
+            "timeoutSeconds":7200,"idleTimeoutSeconds":900,"createdAt":"2026-04-01T18:30:00Z","terminatedAt":null}"""
+        val sandbox = moshi.adapter<Any>(returnType(SandboxesApi::class.java, "retrieveSandbox")).fromJson(body)
+        val decoded = field(sandbox, "plan", "value")
+        check(decoded == expected, "a sandbox with plan $plan decoded its plan as $decoded, not $expected")
+    }
+
+    // Edit 3: a static site has no `env`. enumUnknownDefaultCase also opens a closed enum, the web
+    // service's `plan`.
     val services = """[
       {"cursor":"c1","service":{"autoDeploy":"no","autoDeployTrigger":"off","branch":"main","createdAt":"2026-12-13T01:47:57Z",
         "dashboardUrl":"https://dashboard.render.com/static/srv-1","id":"srv-1","name":"site","notifyOnFail":"default",
@@ -80,7 +97,8 @@ fun main() {
           "runtime":"go","sshAddress":"srv-2@ssh.oregon.render.com","url":"https://web.onrender.com"}}}]"""
     val decoded = moshi.adapter<Any>(returnType(ServicesApi::class.java, "listServices")).fromJson(services)
     check(decoded is List<*> && decoded.size == 2, "listServices didn't decode a static site and a web service")
-    check(decoded.toString().contains("unknown_default_open_api"), "an unknown plan didn't decode to unknown_default_open_api")
+    val webPlan = field((decoded as List<*>)[1], "service", "serviceDetails", "plan", "value")
+    check(webPlan == "unknown_default_open_api", "a web service's unknown plan decoded as $webPlan")
 
     // Edits 3 and 4: an update sends only the fields the caller set, not another type's or a default.
     val patch = moshi.adapter(ServicePATCH::class.java).toJson(ServicePATCH(serviceDetails = ServicePATCHServiceDetails()))

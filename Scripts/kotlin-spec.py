@@ -27,7 +27,10 @@ conformance harness (5,561 responses over 216 operations). From openapi.json, 15
    properties and requires only those every member requires. Where members declare a
    property differently, the declarations are merged the same way: objects as above, string enums
    to the union of their values, and strings to a plain string if any member has no enum. Any other
-   disagreement stops the script, so a new one is noticed rather than guessed at.
+   disagreement stops the script, so a new one is noticed rather than guessed at. So does a union
+   with `properties` or other constraints beside it, and a member with `additionalProperties` or
+   `patternProperties`: merging those would drop a field or a map's value type. openapi.json has
+   neither today.
 
 4. Every schema `default` moves into the description, unless that already mentions a default. The generator makes a default the Kotlin
    parameter's default value, and Moshi sends it, so leaving a field out sends the default instead
@@ -35,6 +38,10 @@ conformance harness (5,561 responses over 216 operations). From openapi.json, 15
    `maxShutdownDelaySeconds` on every update, and a merged union would send one service type's
    default to another (the web service's `region` to a static site). Render applies its own
    defaults to fields left out, so nothing is lost. This runs first, so edit 3 sees no defaults.
+
+Every edit looks only at schemas: example payloads (`example`, `examples`), enum values and `x-`
+extensions are data, so the edits leave them alone, even where they hold a `default` key (the
+sandbox `networkPolicy` example does).
 
 Deterministic, and running it on its own output changes nothing.
 """
@@ -52,6 +59,25 @@ _spec.loader.exec_module(ruby_spec)
 
 # Keys that say nothing about a value's shape, ignored when comparing two declarations.
 ANNOTATIONS = {"description", "default", "example", "examples", "title"}
+
+# Keys whose value maps names to schemas or other objects, so a key in it is a name, not a keyword.
+NAME_MAPS = {"properties", "patternProperties", "schemas", "responses", "parameters", "headers",
+             "examples", "content", "paths", "callbacks", "links", "requestBodies", "securitySchemes"}
+
+# Keys whose value is data, not a schema: example payloads, enum values and extensions.
+DATA = {"example", "examples", "enum", "const"}
+
+# Keywords beside a union that merging it into one object would lose.
+UNION_SIBLINGS = {"properties", "required", "additionalProperties", "patternProperties", "allOf", "not"}
+
+
+def children(node, names):
+    """(key, value, value is a name map) for each entry of a dict to descend into. In a name map
+    (`names`) every entry is visited, so a property called `example` is still a schema; elsewhere
+    data is skipped."""
+    if names:
+        return [(k, v, False) for k, v in node.items()]
+    return [(k, v, k in NAME_MAPS) for k, v in node.items() if k not in DATA and not k.startswith("x-")]
 
 
 class Spec:
@@ -77,6 +103,7 @@ class Spec:
         if not isinstance(members, list) or not members:
             return None
         out = []
+        sibling = UNION_SIBLINGS & set(node)
         for member in members:
             schema = self.resolve(member)
             if not isinstance(schema, dict):
@@ -90,18 +117,28 @@ class Spec:
                 out.append(schema)
             else:
                 return None
+        if sibling:
+            raise SystemExit(f"a union of objects also has {sorted(sibling)}, which kotlin-spec.py can't merge")
         return out
 
 
-def shape(schema):
+def shape(schema, names=False):
+    """A schema without its annotations, for comparing two declarations. The keys of a name map
+    are names, so a property called `description` is kept."""
     if isinstance(schema, dict):
-        return {k: shape(v) for k, v in schema.items() if k not in ANNOTATIONS}
+        if names:
+            return {k: shape(v) for k, v in schema.items()}
+        return {k: shape(v, k in NAME_MAPS) for k, v in schema.items() if k not in ANNOTATIONS}
     if isinstance(schema, list):
         return [shape(v) for v in schema]
     return schema
 
 
 def merge_objects(spec, members, where):
+    for member in members:
+        maps = {"additionalProperties", "patternProperties"} & set(member)
+        if maps:
+            raise SystemExit(f"{where}: a member has {sorted(maps)}, which kotlin-spec.py can't merge")
     names = []
     candidates = {}
     for member in members:
@@ -153,30 +190,25 @@ def merge_declarations(spec, props, where):
     return merged
 
 
-# Keys whose value maps names to schemas or other objects, so a `default` key in it is a name.
-NAME_MAPS = {"properties", "patternProperties", "schemas", "responses", "parameters", "headers",
-             "examples", "content", "paths", "callbacks", "links", "requestBodies", "securitySchemes"}
-
-
-def move_defaults(node, path, parent, moved):
+def move_defaults(node, path, names, moved):
     if isinstance(node, dict):
-        if parent not in NAME_MAPS and "default" in node:
+        if not names and "default" in node:
             value = json.dumps(node.pop("default"), ensure_ascii=False)
             note = f"Render's default: `{value}`."
             described = node.get("description", "")
             if "default" not in described.lower():
                 node["description"] = f"{described.rstrip()}\n\n{note}" if described else note
             moved.append(path)
-        for key, value in node.items():
-            move_defaults(value, f"{path}/{key}", key, moved)
+        for key, value, is_map in children(node, names):
+            move_defaults(value, f"{path}/{key}", is_map, moved)
     elif isinstance(node, list):
         for i, value in enumerate(node):
-            move_defaults(value, f"{path}/{i}", None, moved)
+            move_defaults(value, f"{path}/{i}", False, moved)
 
 
-def close_open_enums(node, path, changed):
+def close_open_enums(node, path, changed, names=False):
     if isinstance(node, dict):
-        members = node.get("anyOf")
+        members = None if names else node.get("anyOf")
         if (isinstance(members, list) and len(members) == 2
                 and all(isinstance(m, dict) and m.get("type") == "string" for m in members)
                 and sorted("enum" in m for m in members) == [False, True]
@@ -188,24 +220,24 @@ def close_open_enums(node, path, changed):
             if "x-enum-varnames" in enum:
                 node["x-enum-varnames"] = enum["x-enum-varnames"]
             changed.append(path)
-        for key, value in node.items():
-            close_open_enums(value, f"{path}/{key}", changed)
+        for key, value, is_map in children(node, names):
+            close_open_enums(value, f"{path}/{key}", changed, is_map)
     elif isinstance(node, list):
         for i, value in enumerate(node):
             close_open_enums(value, f"{path}/{i}", changed)
 
 
-def merge_object_unions(spec, node, path, changed):
+def merge_object_unions(spec, node, path, changed, names=False):
     if isinstance(node, dict):
-        members = spec.object_members(node)
+        members = None if names else spec.object_members(node)
         if members is not None:
             merged = merge_objects(spec, members, path)
             for key in ("oneOf", "anyOf", "type", "properties", "required"):
                 node.pop(key, None)
             node.update(merged)
             changed.append(path)
-        for key, value in node.items():
-            merge_object_unions(spec, value, f"{path}/{key}", changed)
+        for key, value, is_map in children(node, names):
+            merge_object_unions(spec, value, f"{path}/{key}", changed, is_map)
     elif isinstance(node, list):
         for i, value in enumerate(node):
             merge_object_unions(spec, value, f"{path}/{i}", changed)
@@ -218,7 +250,7 @@ def main():
         doc = json.load(f)
     dropped, opened, merged, moved = [], [], [], []
     for key in ("paths", "components"):
-        move_defaults(doc.get(key), f"#/{key}", key, moved)
+        move_defaults(doc.get(key), f"#/{key}", key == "paths", moved)
     ruby_spec.drop_free_form_unions(doc, "#", dropped)
     close_open_enums(doc, "#", opened)
     merge_object_unions(Spec(doc), doc, "#", merged)

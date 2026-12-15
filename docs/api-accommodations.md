@@ -74,9 +74,10 @@ The spec marks these required and non-nullable. A strict decoder fails the whole
 | Deploy `commit` (every deploy endpoint) | `null` on an image-backed service's deploys, beside an `image` object. The spec has it optional but not nullable. | 2026-12-13: every deploy of an nginx image service | `deploy-quirks.py` (marks it `nullable`) |
 | `GET /workflows`, `GET /workflowversions`, `GET /tasks` (the whole body) | `null` instead of `[]` when the workspace has none | 2026-12-12; 2026-12-13: `null` on an empty workspace (`/task-runs`, `/flows`, `/flow-runs` send `[]`); 2026-12-15: `GET /workflows` now sends `[]`, the other two still `null` | `workflow-quirks.py` |
 
-For object properties, these patches drop the field from `required` without marking it `nullable`.
-Many generators decode a missing property and an explicit `null` the same way, and that's all these
-need. If your generator or validator tells them apart, also allow `null` for these properties.
+For object properties, these patches drop the field from `required` without marking it `nullable`,
+except task-run `results`, which `workflow-quirks.py` also marks `nullable`. Many generators decode
+a missing property and an explicit `null` the same way, and that's all the others need. If your
+generator or validator tells them apart, also allow `null` for those properties.
 
 `GET /logs/streams/resource`, `GET /logs/values`, `GET /metrics/filters/path`, `GET /workflows`,
 `GET /workflowversions` and `GET /tasks` are different: the whole response body can be JSON `null`,

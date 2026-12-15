@@ -20852,7 +20852,8 @@
                     },
                     "results": {
                       "type": "array",
-                      "items": {}
+                      "items": {},
+                      "nullable": true
                     },
                     "error": {
                       "type": "string",
@@ -21129,7 +21130,8 @@
                     },
                     "results": {
                       "type": "array",
-                      "items": {}
+                      "items": {},
+                      "nullable": true
                     },
                     "error": {
                       "type": "string",
@@ -22955,7 +22957,7 @@
                   "plan": "standard",
                   "networkPolicy": {
                     "type": "deny-all",
-                    "description": "Render's default: `\"deny-all\"`."
+                    "default": "deny-all"
                   },
                   "region": "oregon",
                   "timeoutSeconds": 7200,
