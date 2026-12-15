@@ -102,28 +102,36 @@ class Spec:
             node = target
         return node
 
-    def object_members(self, node):
-        """The object schemas a union is made of, with nested unions flattened, or None."""
+    def object_members(self, node, where):
+        """The object schemas a union is made of, with nested unions flattened, or None if it isn't
+        a union of objects. Stops on a union of objects that one of them builds with `allOf`."""
         members = node.get("oneOf") or node.get("anyOf")
         if not isinstance(members, list) or not members:
             return None
         out = []
+        composed = False
         sibling = UNION_SIBLINGS & set(node)
         for member in members:
             schema = self.resolve(member)
             if not isinstance(schema, dict):
                 return None
-            nested = self.object_members(schema)
+            nested = self.object_members(schema, where)
             if nested is not None:
                 out.extend(nested)
+            elif "allOf" in schema and schema.get("type", "object") == "object":
+                composed = True
             elif schema.get("type") == "object" or "properties" in schema:
-                if {"oneOf", "anyOf", "allOf"} & set(schema):
+                if {"oneOf", "anyOf"} & set(schema):
                     return None
                 out.append(schema)
             else:
                 return None
+        if composed:
+            raise SystemExit(f"{where}: a union of objects has a member built with allOf, which "
+                             "kotlin-spec.py can't merge")
         if sibling:
-            raise SystemExit(f"a union of objects also has {sorted(sibling)}, which kotlin-spec.py can't merge")
+            raise SystemExit(f"{where}: a union of objects also has {sorted(sibling)}, which "
+                             "kotlin-spec.py can't merge")
         return out
 
 
@@ -171,7 +179,7 @@ def merge_declarations(spec, props, where):
     resolved = [spec.resolve(p) for p in props]
     objects = []
     for schema in resolved:
-        members = spec.object_members(schema) if isinstance(schema, dict) else None
+        members = spec.object_members(schema, where) if isinstance(schema, dict) else None
         if members is not None:
             objects.extend(members)
         elif (isinstance(schema, dict) and (schema.get("type") == "object" or "properties" in schema)
@@ -243,7 +251,7 @@ def close_open_enums(node, path, changed, names=False):
 
 def merge_object_unions(spec, node, path, changed, names=False):
     if isinstance(node, dict):
-        members = None if names else spec.object_members(node)
+        members = None if names else spec.object_members(node, path)
         if members is not None:
             merged = merge_objects(spec, members, path)
             for key in ("oneOf", "anyOf", "type", "properties", "required"):
