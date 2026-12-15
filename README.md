@@ -27,6 +27,7 @@ gets the same fixes. It's the shared input for:
 | `Scripts/patch.sh` | Applies the patches, in order, to a spec file. |
 | `Scripts/update.sh` | Downloads the live spec into `upstream.json` and rebuilds `openapi.json`. |
 | `Scripts/check.sh` | Confirms `openapi.json` and `openapi-rust.json` are exactly what the scripts produce, and that the patches are idempotent. |
+| `Scripts/rust-check.sh` | Generates a Rust client from `openapi-rust.json` with progenitor and runs `cargo check` on it. |
 | `conformance/` | Calls the live API and reports which patches are still needed, what's drifted, and what breaks the official SDK. See its README. |
 
 ## Using it
@@ -45,7 +46,7 @@ curl -sSfL -o openapi-rust.json \
   "https://github.com/amalgamated-tools/render-openapi/releases/download/${TAG:?Set TAG to a release after 2026.12.13}/openapi-rust.json"
 ```
 
-It differs from `openapi.json` in four ways, because progenitor allows one success type and one
+It differs from `openapi.json` in five ways, because progenitor allows one success type and one
 error type per operation and doesn't support some request and response kinds:
 
 - The blueprint upload (`multipart/form-data`), the task-run event stream (server-sent events) and
@@ -54,6 +55,9 @@ error type per operation and doesn't support some request and response kinds:
   with a `String` fallback.
 - `POST /services/{serviceId}/deploys` has no body-less `202`; handle it as an unexpected response.
 - Body-less error responses next to ones with a body get the shared `error` schema.
+- An error response whose schema is a union that includes the shared `error` schema becomes just
+  `error` (the `409` from `PUT /sandboxes/{sandboxId}/ports/{port}`). Its other fields, `limit` and
+  `usage`, are only in the raw response body.
 
 These live in a separate file because they would change what other generators produce from
 `openapi.json`.
@@ -103,7 +107,14 @@ Scripts/rust-spec.py openapi.json openapi-rust.json
 Scripts/check.sh
 ```
 
-Requires `bash`, `curl`, `jq` and Python 3.
+Requires `bash`, `curl`, `jq` and Python 3. CI also runs `Scripts/rust-check.sh`, which needs
+`cargo` and [`cargo-progenitor`](https://crates.io/crates/cargo-progenitor) at the version pinned in
+`.github/workflows/ci.yml`:
+
+```sh
+cargo install cargo-progenitor --version 0.17.1 --locked
+Scripts/rust-check.sh
+```
 
 ## License
 

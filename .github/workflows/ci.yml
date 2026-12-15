@@ -16,6 +16,29 @@ jobs:
       - uses: actions/checkout@v5
       - run: Scripts/check.sh
 
+  rust:
+    name: Rust client generates and compiles
+    runs-on: ubuntu-latest
+    env:
+      PROGENITOR_VERSION: 0.17.1
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        id: progenitor
+        with:
+          path: ~/.cargo/bin/cargo-progenitor
+          key: cargo-progenitor-${{ env.PROGENITOR_VERSION }}-${{ runner.os }}
+      - if: steps.progenitor.outputs.cache-hit != 'true'
+        run: cargo install cargo-progenitor --version "$PROGENITOR_VERSION" --locked
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('openapi-rust.json') }}
+          restore-keys: cargo-registry-${{ runner.os }}-
+      - run: Scripts/rust-check.sh
+
   harness:
     name: Conformance harness tests
     runs-on: ubuntu-latest
