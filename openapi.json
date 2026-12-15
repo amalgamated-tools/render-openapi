@@ -1926,6 +1926,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -2211,6 +2214,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "406": {
             "$ref": "#/components/responses/406NotAcceptable"
           },
@@ -2301,6 +2307,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "406": {
             "$ref": "#/components/responses/406NotAcceptable"
           },
@@ -2354,6 +2363,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "406": {
             "$ref": "#/components/responses/406NotAcceptable"
@@ -2423,6 +2435,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "406": {
             "$ref": "#/components/responses/406NotAcceptable"
@@ -2514,6 +2529,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "406": {
             "$ref": "#/components/responses/406NotAcceptable"
@@ -2988,6 +3006,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "406": {
             "$ref": "#/components/responses/406NotAcceptable"
           },
@@ -3038,6 +3059,9 @@
           },
           "402": {
             "$ref": "#/components/responses/402PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -3229,7 +3253,7 @@
           "content": {}
         },
         "responses": {
-          "202": {
+          "200": {
             "description": "Cache purge request accepted"
           },
           "400": {
@@ -3237,6 +3261,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -3461,6 +3488,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -4182,8 +4212,8 @@
           }
         },
         "responses": {
-          "201": {
-            "description": "Created",
+          "200": {
+            "description": "OK. The secret file is created or replaced.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4399,6 +4429,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/400BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
@@ -4407,9 +4440,6 @@
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
-          },
-          "406": {
-            "$ref": "#/components/responses/406NotAcceptable"
           },
           "410": {
             "$ref": "#/components/responses/410Gone"
@@ -4448,15 +4478,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "headers": {
-                      "$ref": "#/components/schemas/header"
-                    }
-                  }
+                  "$ref": "#/components/schemas/header"
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/400BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
@@ -4466,9 +4494,6 @@
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
-          },
-          "406": {
-            "$ref": "#/components/responses/406NotAcceptable"
           },
           "410": {
             "$ref": "#/components/responses/410Gone"
@@ -4530,9 +4555,6 @@
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
-          "406": {
-            "$ref": "#/components/responses/406NotAcceptable"
-          },
           "410": {
             "$ref": "#/components/responses/410Gone"
           },
@@ -4574,6 +4596,9 @@
           "204": {
             "description": "Header deleted"
           },
+          "400": {
+            "$ref": "#/components/responses/400BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
@@ -4582,9 +4607,6 @@
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
-          },
-          "406": {
-            "$ref": "#/components/responses/406NotAcceptable"
           },
           "410": {
             "$ref": "#/components/responses/410Gone"
@@ -4682,6 +4704,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/400BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
@@ -4690,9 +4715,6 @@
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
-          },
-          "406": {
-            "$ref": "#/components/responses/406NotAcceptable"
           },
           "410": {
             "$ref": "#/components/responses/410Gone"
@@ -4747,9 +4769,6 @@
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
-          },
-          "406": {
-            "$ref": "#/components/responses/406NotAcceptable"
           },
           "410": {
             "$ref": "#/components/responses/410Gone"
@@ -4811,9 +4830,6 @@
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
-          "406": {
-            "$ref": "#/components/responses/406NotAcceptable"
-          },
           "410": {
             "$ref": "#/components/responses/410Gone"
           },
@@ -4867,15 +4883,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "headers": {
-                      "$ref": "#/components/schemas/route"
-                    }
-                  }
+                  "$ref": "#/components/schemas/route"
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/400BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
@@ -4885,9 +4899,6 @@
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
-          },
-          "406": {
-            "$ref": "#/components/responses/406NotAcceptable"
           },
           "410": {
             "$ref": "#/components/responses/410Gone"
@@ -4914,6 +4925,9 @@
           "204": {
             "description": "Route deleted"
           },
+          "400": {
+            "$ref": "#/components/responses/400BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
@@ -4922,9 +4936,6 @@
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
-          },
-          "406": {
-            "$ref": "#/components/responses/406NotAcceptable"
           },
           "410": {
             "$ref": "#/components/responses/410Gone"
@@ -5747,7 +5758,7 @@
           }
         },
         "responses": {
-          "200": {
+          "201": {
             "description": "Created",
             "content": {
               "application/json": {
@@ -5909,6 +5920,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -6013,6 +6027,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -6113,6 +6130,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -6215,6 +6235,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -6257,8 +6280,14 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/400BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -6350,6 +6379,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "406": {
             "$ref": "#/components/responses/406NotAcceptable"
           },
@@ -6377,6 +6409,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "406": {
             "$ref": "#/components/responses/406NotAcceptable"
@@ -7644,6 +7679,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -7976,6 +8014,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -8045,6 +8086,9 @@
           },
           "404": {
             "description": "metrics stream not found"
+          },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
           },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
@@ -8127,6 +8171,12 @@
           "400": {
             "$ref": "#/components/responses/400BadRequest"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
           }
@@ -8146,8 +8196,14 @@
           "400": {
             "$ref": "#/components/responses/400BadRequest"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "description": "metrics stream not found"
+          },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
           },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
@@ -8337,6 +8393,9 @@
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
           }
@@ -8510,6 +8569,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
           },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
@@ -8685,6 +8747,9 @@
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
           }
@@ -8858,6 +8923,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
           },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
@@ -9033,6 +9101,9 @@
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
           }
@@ -9206,6 +9277,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
           },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
@@ -9404,6 +9478,9 @@
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
           }
@@ -9598,6 +9675,9 @@
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
           }
@@ -9749,6 +9829,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
           },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
@@ -9911,6 +9994,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
           },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
@@ -10076,6 +10162,9 @@
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
           }
@@ -10239,6 +10328,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
           },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
@@ -10404,6 +10496,9 @@
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
           }
@@ -10558,6 +10653,9 @@
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
           }
@@ -10678,6 +10776,9 @@
           },
           "400": {
             "$ref": "#/components/responses/400BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
           },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
@@ -10833,6 +10934,9 @@
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
           }
@@ -10953,6 +11057,9 @@
           },
           "400": {
             "$ref": "#/components/responses/400BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
           },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
@@ -11075,6 +11182,9 @@
           "400": {
             "$ref": "#/components/responses/400BadRequest"
           },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
           }
@@ -11195,6 +11305,9 @@
           },
           "400": {
             "$ref": "#/components/responses/400BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
           },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
@@ -11317,6 +11430,9 @@
           "400": {
             "$ref": "#/components/responses/400BadRequest"
           },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
           }
@@ -11437,6 +11553,9 @@
           },
           "400": {
             "$ref": "#/components/responses/400BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
           },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
@@ -11559,6 +11678,9 @@
           "400": {
             "$ref": "#/components/responses/400BadRequest"
           },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
           }
@@ -11680,6 +11802,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
           },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
@@ -11814,6 +11939,9 @@
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
           }
@@ -11936,8 +12064,14 @@
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/503ServiceUnavailable"
           }
         }
       }
@@ -12068,6 +12202,9 @@
           },
           "400": {
             "$ref": "#/components/responses/400TaskRunMetricsBadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
           },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
@@ -12228,6 +12365,9 @@
           "400": {
             "$ref": "#/components/responses/400TaskRunMetricsBadRequest"
           },
+          "429": {
+            "$ref": "#/components/responses/429RateLimit"
+          },
           "500": {
             "$ref": "#/components/responses/500InternalServerError"
           }
@@ -12295,6 +12435,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -12346,6 +12489,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -12395,6 +12541,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -12454,6 +12603,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -12497,6 +12649,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -12547,6 +12702,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -12728,6 +12886,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -12780,6 +12941,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -12830,6 +12994,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -12890,6 +13057,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -12934,6 +13104,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -12985,6 +13158,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -13173,6 +13349,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -13224,6 +13403,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -13273,6 +13455,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -13332,6 +13517,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -13375,6 +13563,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -13425,6 +13616,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -13488,6 +13682,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -13861,6 +14058,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -13968,6 +14168,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -14009,8 +14212,8 @@
           }
         },
         "responses": {
-          "202": {
-            "description": "PostgreSQL user created successfully"
+          "201": {
+            "description": "PostgreSQL user created successfully. The response body is an empty object; list the credentials to read the new user."
           },
           "400": {
             "$ref": "#/components/responses/400BadRequest"
@@ -14069,7 +14272,7 @@
           "Postgres"
         ],
         "responses": {
-          "200": {
+          "204": {
             "description": "PostgreSQL user deleted"
           },
           "400": {
@@ -14077,6 +14280,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -14184,6 +14390,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -14306,6 +14515,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -14385,6 +14597,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -14461,6 +14676,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -14530,6 +14748,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -14577,6 +14798,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -14627,6 +14851,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -14686,6 +14913,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -14726,6 +14956,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -14776,6 +15009,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -14850,6 +15086,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -14899,6 +15138,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -14958,6 +15200,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -14987,7 +15232,7 @@
           "Projects & Environments"
         ],
         "summary": "Delete environment",
-        "description": "Delete the environment with the provided ID.\n\nRequires the environment to be empty (i.e., it must contain no services or other resources). Otherwise, deletion fails with a `409` response.\n\nTo delete a non-empty environment, do one of the following:\n- First move or delete all contained services and other resources.\n- Delete the environment in the [Render Dashboard](https://dashboard.render.com).\n",
+        "description": "Delete the environment with the provided ID.\n\nRequires the environment to be empty (i.e., it must contain no services or other resources). Otherwise, deletion fails with a `409` response.\n\nA project's last environment can't be deleted: deletion fails with a `409` response. Delete the project instead.\n\nTo delete a non-empty environment, do one of the following:\n- First move or delete all contained services and other resources.\n- Delete the environment in the [Render Dashboard](https://dashboard.render.com).\n",
         "operationId": "delete-environment",
         "responses": {
           "204": {
@@ -14999,8 +15244,14 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/409Conflict"
           },
           "429": {
             "$ref": "#/components/responses/429RateLimit"
@@ -15058,6 +15309,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -15121,6 +15375,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -15194,6 +15451,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -15242,6 +15502,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -15286,6 +15549,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -15345,6 +15611,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -15385,6 +15654,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -15434,6 +15706,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -15474,14 +15749,24 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "service unlinked from environment group"
+          "200": {
+            "description": "Service unlinked from the environment group. Returns the updated environment group.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/envGroup"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/400BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -15530,6 +15815,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -15587,6 +15875,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -15630,6 +15921,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -15678,6 +15972,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -15750,6 +16047,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -15788,6 +16088,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -16677,6 +16980,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "429": {
             "$ref": "#/components/responses/429RateLimit"
           },
@@ -16851,6 +17157,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -17156,6 +17465,16 @@
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
+          },
+          "409": {
+            "description": "Services are still connected to the build source. Disconnect them first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/429RateLimit"
@@ -18478,8 +18797,8 @@
           }
         },
         "responses": {
-          "201": {
-            "description": "Created",
+          "200": {
+            "description": "OK. The secret file is created or replaced.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18808,6 +19127,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -18859,6 +19181,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -18943,6 +19268,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -19115,6 +19443,9 @@
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/404NotFound"
           },
@@ -19142,6 +19473,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -19228,6 +19562,9 @@
           },
           "401": {
             "$ref": "#/components/responses/401Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/403Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/404NotFound"
@@ -20582,6 +20919,8 @@
                     "id",
                     "taskId",
                     "status",
+                    "results",
+                    "input",
                     "parentTaskRunId",
                     "rootTaskRunId",
                     "retries",
@@ -20608,6 +20947,14 @@
                         "sleeping"
                       ]
                     },
+                    "results": {
+                      "type": "array",
+                      "items": {}
+                    },
+                    "error": {
+                      "type": "string",
+                      "description": "Error message if the task run failed."
+                    },
                     "startedAt": {
                       "type": "string",
                       "format": "date-time"
@@ -20615,6 +20962,21 @@
                     "completedAt": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "input": {
+                      "description": "Input data for a task. Can be either an array (for positional arguments) or an object (for named parameters).",
+                      "oneOf": [
+                        {
+                          "type": "array",
+                          "items": {},
+                          "description": "Positional arguments passed to the task function"
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": {},
+                          "description": "Named parameters passed to the task function as keyword arguments"
+                        }
+                      ]
                     },
                     "parentTaskRunId": {
                       "type": "string"
@@ -20672,6 +21034,14 @@
                           "completedAt": {
                             "type": "string",
                             "format": "date-time"
+                          },
+                          "error": {
+                            "type": "string",
+                            "description": "Error message if the task attempt failed."
+                          },
+                          "results": {
+                            "type": "array",
+                            "items": {}
                           }
                         }
                       }
@@ -27433,6 +27803,9 @@
             "disk_updated",
             "disk_deleted",
             "disk_snapshot_restored",
+            "edge_cache_disabled",
+            "edge_cache_enabled",
+            "edge_cache_purged",
             "service_disk_usage_high",
             "service_disk_usage_recovered",
             "image_pull_failed",
@@ -27460,9 +27833,6 @@
             "zero_downtime_redeploy_started",
             "auto_deploy_disabled",
             "auto_deploy_enabled",
-            "edge_cache_enabled",
-            "edge_cache_disabled",
-            "edge_cache_purged",
             "workflow_version_ended",
             "postgres_available",
             "postgres_backup_completed",
@@ -33368,6 +33738,9 @@
                   "disk_updated",
                   "disk_deleted",
                   "disk_snapshot_restored",
+                  "edge_cache_disabled",
+                  "edge_cache_enabled",
+                  "edge_cache_purged",
                   "service_disk_usage_high",
                   "service_disk_usage_recovered",
                   "image_pull_failed",
@@ -33395,9 +33768,6 @@
                   "zero_downtime_redeploy_started",
                   "auto_deploy_disabled",
                   "auto_deploy_enabled",
-                  "edge_cache_enabled",
-                  "edge_cache_disabled",
-                  "edge_cache_purged",
                   "workflow_version_ended",
                   "postgres_available",
                   "postgres_backup_completed",
@@ -33631,6 +34001,15 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "The instance's state. One of `PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED` or `UNKNOWN`.",
+            "example": "RUNNING"
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "Whether the instance is passing its readiness checks."
           }
         }
       },
