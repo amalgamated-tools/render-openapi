@@ -9,6 +9,9 @@ openapi-generator, used for the Ruby and Kotlin clients, rejects the whole spec 
 works.
 
 Applies to every operation, so an endpoint Render adds later with the same shape is covered too.
+Only that exact shape is dropped: an optional body whose `content` is an empty map. A required body
+with no media type, or one with missing or malformed `content`, is left alone so the generators fail
+on it and someone looks at it, rather than every SDK silently losing a body the endpoint may need.
 Runs after flatten-path-refs.py in patch.sh. Idempotent.
 """
 import json
@@ -27,7 +30,12 @@ def main():
             if method not in METHODS or not isinstance(op, dict):
                 continue
             body = op.get("requestBody")
-            if isinstance(body, dict) and "$ref" not in body and not body.get("content"):
+            if (
+                isinstance(body, dict)
+                and "$ref" not in body
+                and body.get("required", False) is False
+                and body.get("content") == {}
+            ):
                 del op["requestBody"]
                 print(f"  dropped the empty request body of {method.upper()} {route}")
 

@@ -70,7 +70,8 @@ from `openapi.json` in one way: the task and workflow run `input` field, an arra
 free-form instead of a `oneOf`. openapi-generator's Ruby client rejects an array there and decodes
 it as `nil`. Check whether the value is an `Array` or a `Hash` yourself.
 
-Releases are tagged by date. A new one is published whenever `openapi.json` or `openapi-rust.json` changes on `main`,
+Releases are tagged by date. A new one is published whenever `openapi.json`, `openapi-rust.json` or `openapi-ruby.json`
+changes on `main`,
 whether from an upstream change or a new patch. The release notes list the operations added and
 removed since the previous release.
 
