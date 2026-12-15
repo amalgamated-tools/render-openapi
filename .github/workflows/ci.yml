@@ -37,6 +37,8 @@ jobs:
             ~/.cargo/git
           key: cargo-registry-${{ runner.os }}-${{ hashFiles('openapi-rust.json') }}
           restore-keys: cargo-registry-${{ runner.os }}-
+      # progenitor formats its output with unstable rustfmt options, which only nightly rustfmt accepts.
+      - run: rustup toolchain install nightly --profile minimal --component rustfmt
       - run: Scripts/rust-check.sh
 
   harness:

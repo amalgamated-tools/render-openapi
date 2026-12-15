@@ -109,10 +109,12 @@ Scripts/check.sh
 
 Requires `bash`, `curl`, `jq` and Python 3. CI also runs `Scripts/rust-check.sh`, which needs
 `cargo` and [`cargo-progenitor`](https://crates.io/crates/cargo-progenitor) at the version pinned in
-`.github/workflows/ci.yml`:
+`.github/workflows/ci.yml`, plus a nightly `rustfmt`, since progenitor formats its output with
+unstable options:
 
 ```sh
 cargo install cargo-progenitor --version 0.17.1 --locked
+rustup toolchain install nightly --profile minimal --component rustfmt
 Scripts/rust-check.sh
 ```
 
