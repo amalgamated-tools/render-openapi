@@ -65,22 +65,28 @@ jobs:
         run: Scripts/check.sh
 
       # The same Rust check as ci.yml's `rust` job, which doesn't run on this PR either.
+      # Every Rust step is non-blocking, setup included, so a failed install is reported in the PR
+      # body as a failed Rust check instead of stopping the PR from opening.
       - uses: actions/cache@v4
         if: steps.diff.outputs.changed == 'true'
         id: progenitor
+        continue-on-error: true
         with:
           path: ~/.cargo/bin/cargo-progenitor
           key: cargo-progenitor-${{ env.PROGENITOR_VERSION }}-${{ runner.os }}
-      - if: steps.diff.outputs.changed == 'true' && steps.progenitor.outputs.cache-hit != 'true'
-        run: cargo install cargo-progenitor --version "$PROGENITOR_VERSION" --locked
-      # progenitor formats its output with unstable rustfmt options, which only nightly rustfmt accepts.
-      - if: steps.diff.outputs.changed == 'true'
-        run: rustup toolchain install nightly --profile minimal --component rustfmt
       - name: Rust check
         id: rust
         if: steps.diff.outputs.changed == 'true'
         continue-on-error: true
-        run: Scripts/rust-check.sh
+        env:
+          CACHE_HIT: ${{ steps.progenitor.outputs.cache-hit }}
+        run: |
+          if [ "$CACHE_HIT" != true ]; then
+            cargo install cargo-progenitor --version "$PROGENITOR_VERSION" --locked
+          fi
+          # progenitor formats its output with unstable rustfmt options, which only nightly rustfmt accepts.
+          rustup toolchain install nightly --profile minimal --component rustfmt
+          Scripts/rust-check.sh
 
       - name: Open or update the pull request
         if: steps.diff.outputs.changed == 'true'
