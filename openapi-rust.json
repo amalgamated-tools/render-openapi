@@ -23086,39 +23086,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {
-                      "type": "object",
-                      "required": [
-                        "message",
-                        "code",
-                        "limit",
-                        "usage"
-                      ],
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "port_limit_exceeded"
-                          ]
-                        },
-                        "limit": {
-                          "type": "integer",
-                          "description": "Maximum number of distinct exposed ports."
-                        },
-                        "usage": {
-                          "type": "integer",
-                          "description": "Number of ports already exposed."
-                        }
-                      }
-                    },
-                    {
-                      "$ref": "#/components/schemas/error"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/error"
                 }
               }
             }
