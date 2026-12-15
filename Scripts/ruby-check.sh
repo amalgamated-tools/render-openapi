@@ -32,12 +32,25 @@ $LOAD_PATH.unshift '/client/lib'
 require 'json'
 require 'render_client'
 
+# Ask the client which class GET /task-runs/{taskRunId} decodes into, since the generator's name
+# for it depends on which other operations share the schema.
+class ReturnTypeProbe < RenderClient::ApiClient
+  attr_reader :return_type
+  def call_api(_method, _path, opts = {})
+    @return_type = opts[:return_type]
+    [nil, 200, {}]
+  end
+end
+probe = ReturnTypeProbe.new
+RenderClient::WorkflowTasksApi.new(probe).get_task_run('trn-1')
+raise 'get_task_run has no return type' unless probe.return_type
+
 client = RenderClient::ApiClient.new
 [[7], { 'n' => 7 }].each do |input|
   body = { id: 'trn-1', taskId: 'tsk-1', status: 'completed', input: input,
            parentTaskRunId: '', rootTaskRunId: 'trn-1', retries: 0, attempts: [] }
   run = client.send(:convert_to_type, JSON.parse(JSON.generate(body), symbolize_names: true),
-                    'GetTaskRun200Response')
+                    probe.return_type)
   decoded = JSON.parse(JSON.generate(run.input))
   raise "task run input #{input.inspect} decoded as #{decoded.inspect}" unless decoded == input
 end
