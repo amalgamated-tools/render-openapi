@@ -22,7 +22,11 @@ Each step was found by generating with progenitor 0.17 from the 2026.12.12 relea
    dropped (POST /services/{serviceId}/deploys answers 202 "Queued" with no body when a deploy is
    already queued); the client sees it as an unexpected response and handles it by hand.
 4. progenitor also allows one error type per operation. Where some error responses have a body and
-   others don't (the metrics-stream 404), the body-less ones get the shared `error` schema.
+   others don't (the metrics-stream 404), the body-less ones get the shared `error` schema. An
+   error whose schema is a union with the shared `error` as one member (the 409 from
+   PUT /sandboxes/{sandboxId}/ports/{port}, added 2026-12-14, which also has a `port_limit_exceeded`
+   body with `limit` and `usage`) becomes just `error`. The Rust client then decodes the `message`
+   and `code`; the union's extra fields are only in the raw body.
 
 Deterministic, and running it on its own output changes nothing.
 """
@@ -105,15 +109,32 @@ def one_success_type(spec):
                     print(f"  dropped body-less {code} from {method.upper()} {path}")
 
 
+ERROR_REF = "#/components/schemas/error"
+
+
+def is_error_union(schema):
+    """Whether `schema` is an anyOf/oneOf with the shared error schema as one of its members."""
+    return any(
+        isinstance(schema.get(key), list)
+        and any(member.get("$ref") == ERROR_REF for member in schema[key])
+        for key in ("anyOf", "oneOf")
+    )
+
+
 def one_error_type(spec):
     for path, method, op in operations(spec):
         responses = op.get("responses", {})
         errors = {c: r for c, r in responses.items() if c[0] in "45" or c == "default"}
+        for code, response in errors.items():
+            for media in response.get("content", {}).values():
+                if is_error_union(media.get("schema", {})):
+                    media["schema"] = {"$ref": ERROR_REF}
+                    print(f"  gave {method.upper()} {path} {code} the error schema in place of a union")
         if any(has_body(r) for r in errors.values()):
             for code, response in errors.items():
                 if not has_body(response):
                     response["content"] = {
-                        "application/json": {"schema": {"$ref": "#/components/schemas/error"}}
+                        "application/json": {"schema": {"$ref": ERROR_REF}}
                     }
                     print(f"  gave {method.upper()} {path} {code} the error schema")
 

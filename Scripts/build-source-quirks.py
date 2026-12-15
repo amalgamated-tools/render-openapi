@@ -11,6 +11,11 @@ The build source schemas are inline in each path rather than named, so this walk
 under `/build-sources` and loosens any `runtime`, `region` or `status` property that is an enum.
 Request bodies keep their enums, since the app only sends values it knows.
 
+It also drops `queuedServices` from `required` in the `POST /build-sources/{id}/builds` response.
+The spec published on 2026-12-14 added it as required, but the API didn't send it on 2026-12-15, so
+the decode of a successful build trigger would fail. A missing list and an empty one mean the same
+here: no service is waiting in its queue.
+
 Runs after flatten-path-refs.py in patch.sh. Idempotent.
 """
 import json
@@ -18,6 +23,7 @@ import sys
 
 NOTE = "Free text: see Scripts/build-source-quirks.py."
 LOOSENED = {"runtime", "region", "status"}
+NOT_YET_SENT = {"queuedServices"}
 
 
 def loosen(schema, count):
@@ -35,6 +41,20 @@ def loosen(schema, count):
             loosen(item, count)
 
 
+def drop_required(schema, count):
+    """Drop NOT_YET_SENT from every `required` list under `schema`."""
+    if isinstance(schema, dict):
+        required = schema.get("required")
+        if isinstance(required, list) and NOT_YET_SENT & set(required):
+            schema["required"] = [r for r in required if r not in NOT_YET_SENT]
+            count[0] += 1
+        for value in schema.values():
+            drop_required(value, count)
+    elif isinstance(schema, list):
+        for item in schema:
+            drop_required(item, count)
+
+
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else "openapi/render.json"
     with open(path) as f:
@@ -49,6 +69,12 @@ def main():
                 loosen(operation.get("responses", {}), count)
     if count[0] == 0:
         print("  note: no build source enums left to loosen (already done, or the spec changed)", file=sys.stderr)
+
+    count = [0]
+    trigger = spec.get("paths", {}).get("/build-sources/{buildSourceId}/builds", {}).get("post", {})
+    drop_required(trigger.get("responses", {}).get("201", {}), count)
+    if count[0] == 0:
+        print("  note: queuedServices isn't required in the build trigger response (already done, or the spec changed)", file=sys.stderr)
 
     with open(path, "w") as f:
         json.dump(spec, f, indent=2)

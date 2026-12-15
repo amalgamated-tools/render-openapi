@@ -8,6 +8,11 @@ between the API and its spec, with the fix for each, is in
 latest runs (`20261213-193442-417a` for writes, `20261213-193442-417a-reads` for reads), and says
 where an earlier run the same day differed.
 
+Since this snapshot, the spec Render published on 2026-12-14 fixed the `GET /env-groups` and
+`GET /metrics/bandwidth-sources` shapes, the snapshot list's status and the
+`GET /metrics/filters/path` parameters. `envelope-env-groups.py` and `disk-quirks.py`, named
+below, have been removed; `api-accommodations.md` has the details.
+
 ## The runs
 
 - **A throwaway workspace.** Write scenarios created env groups, webhooks, a project with
