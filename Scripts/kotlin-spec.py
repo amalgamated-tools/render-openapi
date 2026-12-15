@@ -26,11 +26,13 @@ conformance harness (5,561 responses over 216 operations). From openapi.json, 15
    creating a web service required a cron job's `schedule`. The merged object has every member's
    properties and requires only those every member requires. Where members declare a
    property differently, the declarations are merged the same way: objects as above, string enums
-   to the union of their values, and strings to a plain string if any member has no enum. Any other
-   disagreement stops the script, so a new one is noticed rather than guessed at. So does a union
+   to the union of their values, and strings to a plain string if any member has no enum. The
+   merged declaration is `nullable` if any member's is, and keeps a string's `format` and other
+   constraints when every member has the same ones. Any other disagreement stops the script, so a
+   new one is noticed rather than guessed at. So does an object built with `allOf`, and a union
    with `properties` or other constraints beside it, and a member with `additionalProperties` or
    `patternProperties`: merging those would drop a field or a map's value type. openapi.json has
-   neither today.
+   none of these today.
 
 4. Every schema `default` moves into the description, unless that already mentions a default. The generator makes a default the Kotlin
    parameter's default value, and Moshi sends it, so leaving a field out sends the default instead
@@ -66,6 +68,9 @@ NAME_MAPS = {"properties", "patternProperties", "schemas", "responses", "paramet
 
 # Keys whose value is data, not a schema: example payloads, enum values and extensions.
 DATA = {"example", "examples", "enum", "const"}
+
+# A string's keys that merge_declarations merges itself, or that say nothing about its values.
+STRING_MERGED = {"type", "enum", "nullable"} | ANNOTATIONS
 
 # Keywords beside a union that merging it into one object would lose.
 UNION_SIBLINGS = {"properties", "required", "additionalProperties", "patternProperties", "allOf", "not"}
@@ -169,7 +174,8 @@ def merge_declarations(spec, props, where):
         members = spec.object_members(schema) if isinstance(schema, dict) else None
         if members is not None:
             objects.extend(members)
-        elif isinstance(schema, dict) and (schema.get("type") == "object" or "properties" in schema):
+        elif (isinstance(schema, dict) and (schema.get("type") == "object" or "properties" in schema)
+              and not ({"oneOf", "anyOf", "allOf"} & set(schema))):
             objects.append(schema)
         else:
             objects = None
@@ -178,13 +184,21 @@ def merge_declarations(spec, props, where):
         merged = merge_objects(spec, objects, where)
     elif all(isinstance(s, dict) and s.get("type") == "string" and not ({"oneOf", "anyOf", "allOf"} & set(s))
              for s in resolved):
-        merged = {"type": "string"}
+        # `format`, `pattern`, `maxLength` and the like: kept if every member agrees, else stop.
+        constraints = [{k: v for k, v in s.items() if k not in STRING_MERGED and not k.startswith("x-")}
+                       for s in resolved]
+        if any(c != constraints[0] for c in constraints):
+            raise SystemExit(f"{where}: members declare this string with different constraints, "
+                             "which kotlin-spec.py can't merge")
+        merged = {"type": "string", **constraints[0]}
         if all("enum" in s for s in resolved):
             merged["enum"] = []
             for s in resolved:
                 merged["enum"] += [v for v in s["enum"] if v not in merged["enum"]]
     else:
         raise SystemExit(f"{where}: members declare this property in ways kotlin-spec.py can't merge")
+    if any(s.get("nullable") for s in resolved):
+        merged["nullable"] = True
     if described is not None:
         merged = {"description": described, **merged}
     return merged

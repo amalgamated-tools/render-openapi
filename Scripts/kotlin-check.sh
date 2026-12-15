@@ -65,6 +65,9 @@ fun main() {
                 "startedAt":"2026-12-13T21:48:41Z","status":"pending","taskRunId":"trn-1"}],"results":null}"""
             val run = moshi.adapter<Any>(returnType(WorkflowTasksApi::class.java, op)).fromJson(body)
             check(run != null, "$op didn't decode a task run with input $input")
+            val expected = moshi.adapter(Any::class.java).fromJson(input)
+            check(field(run, "input") == expected, "$op decoded input $input as ${field(run, "input")}")
+            check(field(run, "results") == null, "$op decoded null results as ${field(run, "results")}")
         }
     }
 
