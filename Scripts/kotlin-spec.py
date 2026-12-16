@@ -78,8 +78,9 @@ NAME_MAPS = {"properties", "patternProperties", "schemas", "responses", "paramet
 DATA = {"example", "examples", "enum", "const", "default"}
 
 # Keys whose value holds only literal values, never schemas: a server's variables (whose `default`
-# is required) and a link's `parameters`, `requestBody` and `server`.
-LITERAL = {"servers", "links"}
+# is required), a link's `parameters`, `requestBody` and `server`, and a security requirement's
+# scheme names and scopes.
+LITERAL = {"servers", "links", "security"}
 
 # A string's keys that merge_declarations merges itself, or that say nothing about its values.
 STRING_MERGED = {"type", "enum", "nullable"} | ANNOTATIONS

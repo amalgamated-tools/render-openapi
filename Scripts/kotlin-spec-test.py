@@ -205,6 +205,14 @@ CASES = [
     ("a property named default declared with both oneOf and anyOf stops the script",
      obj({"default": {**UNION_OF_OBJECTS, "anyOf": [obj({"c": {"type": "string"}})]}}),
      stops("oneOf and anyOf")),
+    ("a security requirement naming schemes oneOf and anyOf is kept, not checked as a schema",
+     obj({"p": {"type": "string"}}),
+     lambda out, err: out is not None
+     and out["paths"]["/x"]["get"]["security"] == [{"oneOf": [], "anyOf": []}],
+     {"/x": {"get": {"security": [{"oneOf": [], "anyOf": []}], "responses": {"200": {"description": "ok"}}}}}),
+    ("a property named security declared with both oneOf and anyOf stops the script",
+     obj({"security": {**UNION_OF_OBJECTS, "anyOf": [obj({"c": {"type": "string"}})]}}),
+     stops("oneOf and anyOf")),
     ("a property named links or servers is still edited",
      obj({"links": OPEN_ENUM, "servers": union({"type": "string"}, {"type": "string"}, "anyOf")}),
      lambda out, err: out is not None and out["properties"]["links"].get("type") == "string"
