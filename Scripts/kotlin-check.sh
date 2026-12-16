@@ -10,8 +10,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-GENERATOR_IMAGE=openapitools/openapi-generator-cli:v7.28.0
-GRADLE_IMAGE=gradle:8.14-jdk21
+# Images come from mirror.gcr.io, Google's public cache of Docker Hub, with the same digests. Pulls
+# from Docker Hub without a login hit its rate limit on shared CI runners (a 429, which docker
+# reports as "incorrect username or password").
+GENERATOR_IMAGE=mirror.gcr.io/openapitools/openapi-generator-cli:v7.28.0
+GRADLE_IMAGE=mirror.gcr.io/library/gradle:8.14-jdk21
 
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
