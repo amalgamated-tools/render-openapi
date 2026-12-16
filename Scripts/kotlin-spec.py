@@ -73,8 +73,9 @@ ANNOTATIONS = {"description", "default", "example", "examples", "title"}
 NAME_MAPS = {"properties", "patternProperties", "schemas", "responses", "parameters", "headers",
              "examples", "content", "paths", "callbacks", "links", "requestBodies", "securitySchemes"}
 
-# Keys whose value is data, not a schema: example payloads, enum values and extensions.
-DATA = {"example", "examples", "enum", "const"}
+# Keys whose value is data, not a schema: example payloads, enum values, schema defaults and
+# extensions. A property or response called `default` is in a name map, so it's still visited.
+DATA = {"example", "examples", "enum", "const", "default"}
 
 # Keys whose value holds only literal values, never schemas: a server's variables (whose `default`
 # is required) and a link's `parameters`, `requestBody` and `server`.

@@ -199,6 +199,12 @@ CASES = [
      {"anyOf": [{"type": "string", "enum": ["a"]}, {"type": "string"}],
       "oneOf": [obj({"a": {"type": "string"}}), obj({"b": {"type": "string"}})]},
      stops("oneOf and anyOf")),
+    ("an object default with oneOf and anyOf keys is moved, not checked as a schema",
+     {**obj({"p": {"type": "string"}}), "default": {"oneOf": "first", "anyOf": "second"}},
+     lambda out, err: out is not None and "default" not in out and "first" in out.get("description", "")),
+    ("a property named default declared with both oneOf and anyOf stops the script",
+     obj({"default": {**UNION_OF_OBJECTS, "anyOf": [obj({"c": {"type": "string"}})]}}),
+     stops("oneOf and anyOf")),
     ("a property named links or servers is still edited",
      obj({"links": OPEN_ENUM, "servers": union({"type": "string"}, {"type": "string"}, "anyOf")}),
      lambda out, err: out is not None and out["properties"]["links"].get("type") == "string"
