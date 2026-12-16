@@ -10,12 +10,15 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# Pulls from Docker Hub without a login hit its rate limit on shared CI runners (a 429, which docker
-# reports as "incorrect username or password"), so the images come from public mirrors with the same
-# digests. Docker official images come from public.ecr.aws, which keeps its own copies. The
-# generator isn't an official image, so it comes from mirror.gcr.io, Google's cache of Docker Hub.
-GENERATOR_IMAGE=mirror.gcr.io/openapitools/openapi-generator-cli:v7.28.0
-RUBY_IMAGE=public.ecr.aws/docker/library/ruby:3.4.13
+# Each image is pinned to a digest and pulled from a public mirror, with Docker Hub as the fallback
+# (see Scripts/pull-image.sh). Docker official images come from public.ecr.aws, which keeps its own
+# copies. The generator isn't an official image, so it comes from mirror.gcr.io, Google's cache of
+# Docker Hub. To update an image, change its tag and digest here.
+source Scripts/pull-image.sh
+GENERATOR_IMAGE=$(pull_image mirror.gcr.io/openapitools/openapi-generator-cli:v7.28.0@sha256:249e571fca62e542534772bbc20a9f9f76bccedd3632c865a9c12a0450cbfb30 \
+  openapitools/openapi-generator-cli:v7.28.0@sha256:249e571fca62e542534772bbc20a9f9f76bccedd3632c865a9c12a0450cbfb30)
+RUBY_IMAGE=$(pull_image public.ecr.aws/docker/library/ruby:3.4.13@sha256:c06fcd0ae2ea3125d5dd9f4456f6d09afecaa44fccef3c57ee1ac6912165232e \
+  ruby:3.4.13@sha256:c06fcd0ae2ea3125d5dd9f4456f6d09afecaa44fccef3c57ee1ac6912165232e)
 # The generated client's one runtime dependency, typhoeus, and its dependencies. Installed with
 # --ignore-dependencies so a new release of any of them can't change what the check runs against.
 RUBY_GEMS="ffi:1.17.4 ethon:0.19.2 typhoeus:1.8.0"
