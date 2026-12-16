@@ -10,11 +10,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# Images come from mirror.gcr.io, Google's public cache of Docker Hub, with the same digests. Pulls
-# from Docker Hub without a login hit its rate limit on shared CI runners (a 429, which docker
-# reports as "incorrect username or password").
+# Pulls from Docker Hub without a login hit its rate limit on shared CI runners (a 429, which docker
+# reports as "incorrect username or password"), so the images come from public mirrors with the same
+# digests. Docker official images come from public.ecr.aws, which keeps its own copies. The
+# generator isn't an official image, so it comes from mirror.gcr.io, Google's cache of Docker Hub.
 GENERATOR_IMAGE=mirror.gcr.io/openapitools/openapi-generator-cli:v7.28.0
-RUBY_IMAGE=mirror.gcr.io/library/ruby:3.4.13
+RUBY_IMAGE=public.ecr.aws/docker/library/ruby:3.4.13
 # The generated client's one runtime dependency, typhoeus, and its dependencies. Installed with
 # --ignore-dependencies so a new release of any of them can't change what the check runs against.
 RUBY_GEMS="ffi:1.17.4 ethon:0.19.2 typhoeus:1.8.0"
