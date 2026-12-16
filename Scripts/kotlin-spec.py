@@ -102,6 +102,15 @@ class Spec:
             node = target
         return node
 
+    def builds_object(self, schema, seen=()):
+        """Whether a schema, or a part of an `allOf` in it, is an object."""
+        schema = self.resolve(schema)
+        if not isinstance(schema, dict) or id(schema) in seen:
+            return False
+        if schema.get("type") == "object" or "properties" in schema:
+            return True
+        return any(self.builds_object(part, seen + (id(schema),)) for part in schema.get("allOf", []))
+
     def object_members(self, node, where):
         """The object schemas a union is made of, with nested unions flattened, or None if it isn't
         a union of objects. Stops on a union of objects that one of them builds with `allOf`."""
@@ -118,7 +127,7 @@ class Spec:
             nested = self.object_members(schema, where)
             if nested is not None:
                 out.extend(nested)
-            elif "allOf" in schema and schema.get("type", "object") == "object":
+            elif "allOf" in schema and self.builds_object(schema):
                 composed = True
             elif schema.get("type") == "object" or "properties" in schema:
                 if {"oneOf", "anyOf"} & set(schema):
