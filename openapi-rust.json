@@ -31280,6 +31280,7 @@
             "$ref": "#/components/schemas/networkIsolationEnabled"
           },
           "ipAllowList": {
+            "description": "IP allow list for this environment. Available to Enterprise and Scale workspaces.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/cidrBlockAndDescription"
@@ -31307,6 +31308,7 @@
             "$ref": "#/components/schemas/networkIsolationEnabled"
           },
           "ipAllowList": {
+            "description": "IP allow list for this environment. Available to Enterprise and Scale workspaces.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/cidrBlockAndDescription"
@@ -31342,6 +31344,7 @@
             "$ref": "#/components/schemas/protectedStatus"
           },
           "ipAllowList": {
+            "description": "IP allow list for this environment. Available to Enterprise and Scale workspaces.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/cidrBlockAndDescription"
