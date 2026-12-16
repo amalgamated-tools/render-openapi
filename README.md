@@ -13,6 +13,8 @@ generated with strict decoding fails on these, often on a whole list because of 
 This repo applies a set of small, documented patches to the spec, so every SDK generated from it
 gets the same fixes. It's the shared input for:
 
+- [render-ruby](https://github.com/amalgamated-tools/render-ruby)
+- [render-rust](https://github.com/amalgamated-tools/render-rust)
 - [render-swift](https://github.com/amalgamated-tools/render-swift)
 
 ## Files
