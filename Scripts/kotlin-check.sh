@@ -10,8 +10,15 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-GENERATOR_IMAGE=openapitools/openapi-generator-cli:v7.28.0
-GRADLE_IMAGE=gradle:8.14-jdk21
+# Each image is pinned to a digest and pulled from a public mirror, with Docker Hub as the fallback
+# (see Scripts/pull-image.sh). Docker official images come from public.ecr.aws, which keeps its own
+# copies. The generator isn't an official image, so it comes from mirror.gcr.io, Google's cache of
+# Docker Hub. To update an image, change its tag and digest here.
+source Scripts/pull-image.sh
+GENERATOR_IMAGE=$(pull_image mirror.gcr.io/openapitools/openapi-generator-cli:v7.28.0@sha256:249e571fca62e542534772bbc20a9f9f76bccedd3632c865a9c12a0450cbfb30 \
+  openapitools/openapi-generator-cli:v7.28.0@sha256:249e571fca62e542534772bbc20a9f9f76bccedd3632c865a9c12a0450cbfb30)
+GRADLE_IMAGE=$(pull_image public.ecr.aws/docker/library/gradle:8.14-jdk21@sha256:55ee218d766c282a5fd00e97183aa6a47f33aca36913185805564ceda4c3ce22 \
+  gradle:8.14-jdk21@sha256:55ee218d766c282a5fd00e97183aa6a47f33aca36913185805564ceda4c3ce22)
 
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
