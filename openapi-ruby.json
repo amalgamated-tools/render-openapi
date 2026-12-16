@@ -20907,7 +20907,6 @@
                     "id",
                     "taskId",
                     "status",
-                    "results",
                     "input",
                     "parentTaskRunId",
                     "rootTaskRunId",
@@ -20937,7 +20936,8 @@
                     },
                     "results": {
                       "type": "array",
-                      "items": {}
+                      "items": {},
+                      "nullable": true
                     },
                     "error": {
                       "type": "string",
@@ -21017,7 +21017,8 @@
                           },
                           "results": {
                             "type": "array",
-                            "items": {}
+                            "items": {},
+                            "nullable": true
                           }
                         }
                       }
@@ -21213,7 +21214,8 @@
                     },
                     "results": {
                       "type": "array",
-                      "items": {}
+                      "items": {},
+                      "nullable": true
                     },
                     "error": {
                       "type": "string",

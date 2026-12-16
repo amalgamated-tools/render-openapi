@@ -28,7 +28,7 @@ fi
 
 # Each language variant must be exactly what its script derives from openapi.json, and running the
 # script on its own output must change nothing.
-for lang in rust ruby; do
+for lang in rust ruby kotlin; do
   "$ROOT/Scripts/$lang-spec.py" "$ROOT/openapi.json" "$TMP/openapi-$lang.json" > /dev/null
   if ! cmp -s "$TMP/openapi-$lang.json" "$ROOT/openapi-$lang.json"; then
     echo "!!! openapi-$lang.json doesn't match what Scripts/$lang-spec.py produces from openapi.json." >&2
@@ -44,5 +44,8 @@ for lang in rust ruby; do
   fi
 done
 
+# kotlin-spec.py has rules for shapes openapi.json doesn't contain today; test those on small specs.
+"$ROOT/Scripts/kotlin-spec-test.py"
+
 echo "openapi.json matches upstream.json + Scripts/patch.sh, and the patches are idempotent."
-echo "openapi-rust.json and openapi-ruby.json match openapi.json + Scripts/rust-spec.py and Scripts/ruby-spec.py."
+echo "openapi-rust.json, openapi-ruby.json and openapi-kotlin.json match what Scripts/{rust,ruby,kotlin}-spec.py derive from openapi.json."

@@ -5,7 +5,8 @@ name: Spec update
 # on the spec-update branch. Merging it publishes a release that the SDKs pick up.
 #
 # A PR opened with GITHUB_TOKEN doesn't trigger CI, so this job runs the same checks itself (the
-# reproducibility check and the Rust client check) and reports the results in the PR body.
+# reproducibility check and the Rust, Ruby and Kotlin client checks) and reports the results in the
+# PR body.
 on:
   schedule:
     - cron: '0 12 * * *' # daily, 12:00 UTC
@@ -95,6 +96,13 @@ jobs:
         continue-on-error: true
         run: Scripts/ruby-check.sh
 
+      # The same Kotlin check as ci.yml's `kotlin` job. It also needs only Docker.
+      - name: Kotlin check
+        id: kotlin
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
+        run: Scripts/kotlin-check.sh
+
       - name: Open or update the pull request
         if: steps.diff.outputs.changed == 'true'
         env:
@@ -102,6 +110,7 @@ jobs:
           CHECK_OUTCOME: ${{ steps.check.outcome }}
           RUST_OUTCOME: ${{ steps.rust.outcome }}
           RUBY_OUTCOME: ${{ steps.ruby.outcome }}
+          KOTLIN_OUTCOME: ${{ steps.kotlin.outcome }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
@@ -137,6 +146,10 @@ jobs:
             echo "### Ruby client generates and decodes"
             echo
             outcome "$RUBY_OUTCOME"
+            echo
+            echo "### Kotlin client generates and compiles"
+            echo
+            outcome "$KOTLIN_OUTCOME"
             echo
             echo "Merging publishes a new release; render-swift and the other SDKs pick it up from there."
           } > "$RUNNER_TEMP/body.md"
