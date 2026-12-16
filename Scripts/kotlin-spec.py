@@ -49,7 +49,7 @@ conformance harness (5,561 responses over 216 operations). From openapi.json, 15
 
 Every edit looks only at schemas: example payloads (`example`, `examples`), enum values and `x-`
 extensions are data, so the edits leave them alone, even where they hold a `default` key (the
-sandbox `networkPolicy` example does).
+sandbox `networkPolicy` example does). So are servers and links, which hold only literal values.
 
 Deterministic, and running it on its own output changes nothing.
 """
@@ -76,6 +76,10 @@ NAME_MAPS = {"properties", "patternProperties", "schemas", "responses", "paramet
 # Keys whose value is data, not a schema: example payloads, enum values and extensions.
 DATA = {"example", "examples", "enum", "const"}
 
+# Keys whose value holds only literal values, never schemas: a server's variables (whose `default`
+# is required) and a link's `parameters`, `requestBody` and `server`.
+LITERAL = {"servers", "links"}
+
 # A string's keys that merge_declarations merges itself, or that say nothing about its values.
 STRING_MERGED = {"type", "enum", "nullable"} | ANNOTATIONS
 
@@ -84,12 +88,27 @@ UNION_SIBLINGS = {"properties", "required", "additionalProperties", "patternProp
 
 
 def children(node, names):
-    """(key, value, value is a name map) for each entry of a dict to descend into. In a name map
-    (`names`) every entry is visited, so a property called `example` is still a schema; elsewhere
-    data is skipped."""
+    """(key, value, value is a name map) for each entry of a dict to descend into. Every pass walks
+    the spec with this, so they all skip the same things. In a name map (`names`) every entry is
+    visited, so a property called `example` or `links` is still a schema; elsewhere data, servers
+    and links are skipped."""
     if names:
         return [(k, v, False) for k, v in node.items()]
-    return [(k, v, k in NAME_MAPS) for k, v in node.items() if k not in DATA and not k.startswith("x-")]
+    return [(k, v, k in NAME_MAPS) for k, v in node.items()
+            if k not in DATA and k not in LITERAL and not k.startswith("x-")]
+
+
+def check_unions(node, path, names=False):
+    """Stop on a schema with both `oneOf` and `anyOf`: the union merge reads only one of them. This
+    runs before any edit, so an earlier edit can't remove one of the two first."""
+    if isinstance(node, dict):
+        if not names and "oneOf" in node and "anyOf" in node:
+            raise SystemExit(f"{path}: a schema has both oneOf and anyOf, which kotlin-spec.py can't merge")
+        for key, value, is_map in children(node, names):
+            check_unions(value, f"{path}/{key}", is_map)
+    elif isinstance(node, list):
+        for i, value in enumerate(node):
+            check_unions(value, f"{path}/{i}")
 
 
 class Spec:
@@ -121,8 +140,6 @@ class Spec:
     def object_members(self, node, where):
         """The object schemas a union is made of, with nested unions flattened, or None if it isn't
         a union of objects. Stops on a union of objects that one of them builds with `allOf`."""
-        if "oneOf" in node and "anyOf" in node:
-            raise SystemExit(f"{where}: a schema has both oneOf and anyOf, which kotlin-spec.py can't merge")
         members = node.get("oneOf") or node.get("anyOf")
         if not isinstance(members, list) or not members:
             return None
@@ -268,10 +285,7 @@ def move_defaults(node, path, names, moved):
                 node["description"] = f"{described.rstrip()}\n\n{note}" if described else note
             moved.append(path)
         for key, value, is_map in children(node, names):
-            # A server variable's `default` is required, and isn't a schema default. A link holds
-            # only literal values (`parameters`, `requestBody`, `server`), so it's skipped whole.
-            if names or key not in {"links", "servers"}:
-                move_defaults(value, f"{path}/{key}", is_map, moved)
+            move_defaults(value, f"{path}/{key}", is_map, moved)
     elif isinstance(node, list):
         for i, value in enumerate(node):
             move_defaults(value, f"{path}/{i}", False, moved)
@@ -323,6 +337,7 @@ def main():
     with open(sys.argv[1]) as f:
         doc = json.load(f)
     dropped, opened, merged, moved = [], [], [], []
+    check_unions(doc, "#")
     for key in ("paths", "components"):
         move_defaults(doc.get(key), f"#/{key}", key == "paths", moved)
     ruby_spec.drop_free_form_unions(doc, "#", dropped)
