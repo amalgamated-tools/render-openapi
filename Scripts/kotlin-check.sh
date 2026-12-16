@@ -71,13 +71,13 @@ fun main() {
         }
     }
 
-    // Edit 2: a sandbox's `plan` is an open enum. A known plan decodes to its case, and one Render
-    // adds later to unknown_default_open_api. Shaped like the spec's own create-sandbox example.
-    for ((plan, expected) in listOf("standard" to "standard", "plan_render_adds_later" to "unknown_default_open_api")) {
+    // Edit 2: a sandbox's `plan` is an open enum, so it's a string that keeps whatever Render sends,
+    // known or not. Shaped like the spec's own create-sandbox example.
+    for ((plan, expected) in listOf("standard" to "standard", "plan_render_adds_later" to "plan_render_adds_later")) {
         val body = """{"id":"sbx-1","status":"running","plan":"$plan","networkPolicy":{"type":"deny-all"},"region":"oregon",
             "timeoutSeconds":7200,"idleTimeoutSeconds":900,"createdAt":"2026-04-01T18:30:00Z","terminatedAt":null}"""
         val sandbox = moshi.adapter<Any>(returnType(SandboxesApi::class.java, "retrieveSandbox")).fromJson(body)
-        val decoded = field(sandbox, "plan", "value")
+        val decoded = field(sandbox, "plan")
         check(decoded == expected, "a sandbox with plan $plan decoded its plan as $decoded, not $expected")
     }
 

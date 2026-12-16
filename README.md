@@ -78,8 +78,10 @@ and `enumUnknownDefaultCase=true`; `Scripts/kotlin-check.sh` has the exact comma
 `openapi.json` in four ways:
 
 - The run `input` field is free-form, as for Ruby.
-- An open enum (an enum or any string) is just the enum. With `enumUnknownDefaultCase=true`, a
-  value Render adds later decodes as `unknown_default_open_api` instead of failing.
+- An open enum (an enum or any string), such as a sandbox's `plan`, is a plain string whose
+  description lists the known values, so a value Render adds later is kept as sent. With
+  `enumUnknownDefaultCase=true`, a value Render adds later to a closed enum decodes as
+  `unknown_default_open_api` instead of failing.
 - A union of object types, such as a service's `serviceDetails`, is one object with every member's
   fields, and requires only the fields every member requires.
 - Schema defaults are moved into the descriptions. The generated client would otherwise send a

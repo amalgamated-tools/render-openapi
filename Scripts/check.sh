@@ -44,5 +44,8 @@ for lang in rust ruby kotlin; do
   fi
 done
 
+# kotlin-spec.py has rules for shapes openapi.json doesn't contain today; test those on small specs.
+"$ROOT/Scripts/kotlin-spec-test.py"
+
 echo "openapi.json matches upstream.json + Scripts/patch.sh, and the patches are idempotent."
 echo "openapi-rust.json, openapi-ruby.json and openapi-kotlin.json match what Scripts/{rust,ruby,kotlin}-spec.py derive from openapi.json."

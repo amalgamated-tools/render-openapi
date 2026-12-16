@@ -22678,26 +22678,8 @@
                   },
                   "plan": {
                     "x-go-type": "SandboxPlan",
-                    "description": "The compute plan for the sandbox. See `sandboxPlan` for known values.",
-                    "type": "string",
-                    "enum": [
-                      "starter",
-                      "standard",
-                      "pro",
-                      "1c-2g",
-                      "2c-4g",
-                      "4c-8g",
-                      "8c-16g"
-                    ],
-                    "x-enum-varnames": [
-                      "Starter",
-                      "Standard",
-                      "Pro",
-                      "SandboxPlan1c2g",
-                      "SandboxPlan2c4g",
-                      "SandboxPlan4c8g",
-                      "SandboxPlan8c16g"
-                    ]
+                    "description": "The compute plan for the sandbox. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The `starter`, `standard`, and `pro` plans are deprecated.",
+                    "type": "string"
                   },
                   "timeoutSeconds": {
                     "type": "integer",
@@ -22808,26 +22790,8 @@
                         },
                         "plan": {
                           "x-go-type": "SandboxPlan",
-                          "description": "The sandbox's compute plan. See `sandboxPlan` for known values.",
-                          "type": "string",
-                          "enum": [
-                            "starter",
-                            "standard",
-                            "pro",
-                            "1c-2g",
-                            "2c-4g",
-                            "4c-8g",
-                            "8c-16g"
-                          ],
-                          "x-enum-varnames": [
-                            "Starter",
-                            "Standard",
-                            "Pro",
-                            "SandboxPlan1c2g",
-                            "SandboxPlan2c4g",
-                            "SandboxPlan4c8g",
-                            "SandboxPlan8c16g"
-                          ]
+                          "description": "The sandbox's compute plan. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The `starter`, `standard`, and `pro` plans are deprecated.",
+                          "type": "string"
                         },
                         "networkPolicy": {
                           "description": "The policy that controls outbound traffic from the sandbox.",
@@ -23431,26 +23395,8 @@
                         },
                         "plan": {
                           "x-go-type": "SandboxPlan",
-                          "description": "The sandbox's compute plan. See `sandboxPlan` for known values.",
-                          "type": "string",
-                          "enum": [
-                            "starter",
-                            "standard",
-                            "pro",
-                            "1c-2g",
-                            "2c-4g",
-                            "4c-8g",
-                            "8c-16g"
-                          ],
-                          "x-enum-varnames": [
-                            "Starter",
-                            "Standard",
-                            "Pro",
-                            "SandboxPlan1c2g",
-                            "SandboxPlan2c4g",
-                            "SandboxPlan4c8g",
-                            "SandboxPlan8c16g"
-                          ]
+                          "description": "The sandbox's compute plan. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The `starter`, `standard`, and `pro` plans are deprecated.",
+                          "type": "string"
                         },
                         "networkPolicy": {
                           "description": "The policy that controls outbound traffic from the sandbox.",
@@ -24518,26 +24464,8 @@
                     },
                     "plan": {
                       "x-go-type": "SandboxPlan",
-                      "description": "The source sandbox's compute plan when the snapshot was captured. See `sandboxPlan` for known values.",
-                      "type": "string",
-                      "enum": [
-                        "starter",
-                        "standard",
-                        "pro",
-                        "1c-2g",
-                        "2c-4g",
-                        "4c-8g",
-                        "8c-16g"
-                      ],
-                      "x-enum-varnames": [
-                        "Starter",
-                        "Standard",
-                        "Pro",
-                        "SandboxPlan1c2g",
-                        "SandboxPlan2c4g",
-                        "SandboxPlan4c8g",
-                        "SandboxPlan8c16g"
-                      ]
+                      "description": "The source sandbox's compute plan when the snapshot was captured. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The `starter`, `standard`, and `pro` plans are deprecated.",
+                      "type": "string"
                     },
                     "requestedAt": {
                       "description": "The timestamp when the snapshot was requested, in ISO 8601 format.",
@@ -26769,26 +26697,8 @@
                     },
                     "plan": {
                       "x-go-type": "SandboxPlan",
-                      "description": "The source sandbox's compute plan when the snapshot was captured. See `sandboxPlan` for known values.",
-                      "type": "string",
-                      "enum": [
-                        "starter",
-                        "standard",
-                        "pro",
-                        "1c-2g",
-                        "2c-4g",
-                        "4c-8g",
-                        "8c-16g"
-                      ],
-                      "x-enum-varnames": [
-                        "Starter",
-                        "Standard",
-                        "Pro",
-                        "SandboxPlan1c2g",
-                        "SandboxPlan2c4g",
-                        "SandboxPlan4c8g",
-                        "SandboxPlan8c16g"
-                      ]
+                      "description": "The source sandbox's compute plan when the snapshot was captured. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The `starter`, `standard`, and `pro` plans are deprecated.",
+                      "type": "string"
                     },
                     "requestedAt": {
                       "description": "The timestamp when the snapshot was requested, in ISO 8601 format.",
@@ -33305,26 +33215,8 @@
               },
               "plan": {
                 "x-go-type": "SandboxPlan",
-                "description": "The sandbox's compute plan. See `sandboxPlan` for known values.",
-                "type": "string",
-                "enum": [
-                  "starter",
-                  "standard",
-                  "pro",
-                  "1c-2g",
-                  "2c-4g",
-                  "4c-8g",
-                  "8c-16g"
-                ],
-                "x-enum-varnames": [
-                  "Starter",
-                  "Standard",
-                  "Pro",
-                  "SandboxPlan1c2g",
-                  "SandboxPlan2c4g",
-                  "SandboxPlan4c8g",
-                  "SandboxPlan8c16g"
-                ]
+                "description": "The sandbox's compute plan. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The `starter`, `standard`, and `pro` plans are deprecated.",
+                "type": "string"
               },
               "networkPolicy": {
                 "description": "The policy that controls outbound traffic from the sandbox.",
@@ -33533,26 +33425,8 @@
               },
               "plan": {
                 "x-go-type": "SandboxPlan",
-                "description": "The source sandbox's compute plan when the snapshot was captured. See `sandboxPlan` for known values.",
-                "type": "string",
-                "enum": [
-                  "starter",
-                  "standard",
-                  "pro",
-                  "1c-2g",
-                  "2c-4g",
-                  "4c-8g",
-                  "8c-16g"
-                ],
-                "x-enum-varnames": [
-                  "Starter",
-                  "Standard",
-                  "Pro",
-                  "SandboxPlan1c2g",
-                  "SandboxPlan2c4g",
-                  "SandboxPlan4c8g",
-                  "SandboxPlan8c16g"
-                ]
+                "description": "The source sandbox's compute plan when the snapshot was captured. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The `starter`, `standard`, and `pro` plans are deprecated.",
+                "type": "string"
               },
               "requestedAt": {
                 "description": "The timestamp when the snapshot was requested, in ISO 8601 format.",

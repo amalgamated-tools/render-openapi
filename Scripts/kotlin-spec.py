@@ -15,24 +15,29 @@ conformance harness (5,561 responses over 216 operations). From openapi.json, 15
    Scripts/ruby-spec.py (the task and flow run `input` fields). Moshi expected an object, so
    `"input": [7]` failed to decode.
 
-2. An open enum, an `anyOf` of a string enum and a plain string, becomes the enum. The generator
-   makes an empty class of the `anyOf`, which can't hold the string Render sends (sandbox `plan`).
-   With `enumUnknownDefaultCase=true`, a value Render adds later decodes to
-   `unknown_default_open_api` instead of failing, which also opens every closed enum.
+2. An open enum, an `anyOf` of a string enum and a plain string, becomes a plain string, and its
+   description lists the known values. The generator makes an empty class of the `anyOf`, which
+   can't hold the string Render sends (sandbox `plan`). A Kotlin enum would lose a value Render adds
+   later, and callers couldn't send one, so the field keeps whatever string Render sends.
+   `enumUnknownDefaultCase=true` is still needed for closed enums: a value Render adds to one later
+   decodes to `unknown_default_open_api` instead of failing.
 
 3. A `oneOf` or `anyOf` whose members are all objects becomes one object. The generator already
    merges such a union into one class, but makes a field required when any member requires it.
    A static site's `serviceDetails` has no `env`, so every service list failed to decode, and
    creating a web service required a cron job's `schedule`. The merged object has every member's
-   properties and requires only those every member requires. Where members declare a
+   properties and requires only those every member requires. So a union that needs exactly one
+   of two fields, like an env var's `value` or `generateValue`, becomes an object where both are
+   optional, and the client doesn't stop a request with neither or both. Where members declare a
    property differently, the declarations are merged the same way: objects as above, string enums
-   to the union of their values, and strings to a plain string if any member has no enum. The
-   merged declaration is `nullable` if any member's is, and keeps a string's `format` and other
-   constraints when every member has the same ones. Any other disagreement stops the script, so a
-   new one is noticed rather than guessed at. So does an object built with `allOf`, and a union
-   with `properties` or other constraints beside it, and a member with `additionalProperties` or
+   to the union of their values, and strings to a plain string if any member has no enum. Other
+   declarations are merged only if they differ in nothing but `nullable`. The merged declaration
+   is `nullable` if any member's is, and keeps a string's `format` and other constraints when
+   every member has the same ones. Any other disagreement stops the script, so a new one is
+   noticed rather than guessed at. So does an object built with `allOf`, and a union with
+   `properties` or other constraints beside it, and a member with `additionalProperties` or
    `patternProperties`: merging those would drop a field or a map's value type. openapi.json has
-   none of these today.
+   none of these today. Scripts/kotlin-spec-test.py tests these rules on small specs.
 
 4. Every schema `default` moves into the description, unless that already mentions a default. The generator makes a default the Kotlin
    parameter's default value, and Moshi sends it, so leaving a field out sends the default instead
@@ -51,6 +56,7 @@ import copy
 import importlib.util
 import json
 import os
+import re
 import sys
 
 # Edit 1 is ruby-spec.py's; load it from there so the two can't drift.
@@ -183,6 +189,10 @@ def merge_objects(spec, members, where):
     return merged
 
 
+def without_nullable(schema):
+    return {k: v for k, v in schema.items() if k != "nullable"}
+
+
 def merge_declarations(spec, props, where):
     described = next((p["description"] for p in props if isinstance(p, dict) and "description" in p), None)
     resolved = [spec.resolve(p) for p in props]
@@ -212,6 +222,9 @@ def merge_declarations(spec, props, where):
             merged["enum"] = []
             for s in resolved:
                 merged["enum"] += [v for v in s["enum"] if v not in merged["enum"]]
+    elif all(isinstance(s, dict) and shape(without_nullable(s)) == shape(without_nullable(resolved[0]))
+             for s in resolved):
+        merged = {k: copy.deepcopy(v) for k, v in without_nullable(resolved[0]).items() if k not in ANNOTATIONS}
     else:
         raise SystemExit(f"{where}: members declare this property in ways kotlin-spec.py can't merge")
     if any(s.get("nullable") for s in resolved):
@@ -237,7 +250,7 @@ def move_defaults(node, path, names, moved):
             move_defaults(value, f"{path}/{i}", False, moved)
 
 
-def close_open_enums(node, path, changed, names=False):
+def open_enums_to_strings(node, path, changed, names=False):
     if isinstance(node, dict):
         members = None if names else node.get("anyOf")
         if (isinstance(members, list) and len(members) == 2
@@ -245,17 +258,23 @@ def close_open_enums(node, path, changed, names=False):
                 and sorted("enum" in m for m in members) == [False, True]
                 and all(set(m) <= {"type", "enum", "description", "x-enum-varnames"} for m in members)):
             enum = next(m for m in members if "enum" in m)
+            # The field's description may point at the enum's name for its values; list them instead.
+            # The enum's own description starts with what the field is, which the field's description
+            # already says, so keep only the rest (sandbox `plan`: which plans are deprecated).
+            field = re.sub(r"\s*See `[^`]+` for known values\.", "", node.get("description", "")).strip()
+            about = enum.get("description", "").strip()
+            if field:
+                about = re.split(r"(?<=\.)\s+", about, maxsplit=1)[1] if re.search(r"\.\s", about) else ""
+            parts = [field, "Known values: " + ", ".join(f"`{v}`" for v in enum["enum"]) + ".", about]
             del node["anyOf"]
             node["type"] = "string"
-            node["enum"] = enum["enum"]
-            if "x-enum-varnames" in enum:
-                node["x-enum-varnames"] = enum["x-enum-varnames"]
+            node["description"] = " ".join(p for p in parts if p)
             changed.append(path)
         for key, value, is_map in children(node, names):
-            close_open_enums(value, f"{path}/{key}", changed, is_map)
+            open_enums_to_strings(value, f"{path}/{key}", changed, is_map)
     elif isinstance(node, list):
         for i, value in enumerate(node):
-            close_open_enums(value, f"{path}/{i}", changed)
+            open_enums_to_strings(value, f"{path}/{i}", changed)
 
 
 def merge_object_unions(spec, node, path, changed, names=False):
@@ -283,9 +302,9 @@ def main():
     for key in ("paths", "components"):
         move_defaults(doc.get(key), f"#/{key}", key == "paths", moved)
     ruby_spec.drop_free_form_unions(doc, "#", dropped)
-    close_open_enums(doc, "#", opened)
+    open_enums_to_strings(doc, "#", opened)
     merge_object_unions(Spec(doc), doc, "#", merged)
-    for label, paths in (("default moved to description", moved), ("free-form oneOf dropped", dropped), ("open enum made an enum", opened),
+    for label, paths in (("default moved to description", moved), ("free-form oneOf dropped", dropped), ("open enum made a string", opened),
                          ("object union merged", merged)):
         for path in paths:
             print(f"{label}: {path}")
