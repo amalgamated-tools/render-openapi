@@ -31,12 +31,14 @@ SCHEMAS = {
     "Composed": {"allOf": [{"$ref": "#/components/schemas/Base"}, obj({"x": {"type": "string"}})]},
     "Deep": {"allOf": [{"$ref": "#/components/schemas/Composed"}]},
     "Str": {"allOf": [{"type": "string"}, {"maxLength": 20}]},
+    "Inner": {"oneOf": [obj({"a": {"type": "string"}}), obj({"c": {"type": "string"}})],
+              "discriminator": {"propertyName": "a"}},
 }
 
 
-def run(u):
-    """The script's output for `U`, or the error it stopped with."""
-    doc = {"openapi": "3.0.2", "paths": {}, "components": {"schemas": {**SCHEMAS, "U": u}}}
+def run(u, paths=None):
+    """The script's output for `U` (or the whole spec, given `paths`), or the error it stopped with."""
+    doc = {"openapi": "3.0.2", "paths": paths or {}, "components": {"schemas": {**SCHEMAS, "U": u}}}
     with tempfile.TemporaryDirectory() as d:
         src, dst = os.path.join(d, "in.json"), os.path.join(d, "out.json")
         with open(src, "w") as f:
@@ -45,7 +47,8 @@ def run(u):
         if p.returncode:
             return None, p.stderr.strip()
         with open(dst) as f:
-            return json.load(f)["components"]["schemas"]["U"], None
+            out = json.load(f)
+        return (out if paths else out["components"]["schemas"]["U"]), None
 
 
 def stops(*words):
@@ -122,6 +125,12 @@ CASES = [
      {"oneOf": [{**obj({"a": {"type": "string"}}), "description": "A.", "title": "A", "x-go-type": "A"},
                 obj({"b": {"type": "string"}})]},
      lambda out, err: out is not None and set(out["properties"]) == {"a", "b"}),
+    ("a nested union with another constraint stops the script",
+     {"oneOf": [{"minProperties": 1, "oneOf": [obj({"a": {"type": "string"}}), obj({"c": {"type": "string"}})]},
+                obj({"b": {"type": "string"}})]}, stops("nested union", "minProperties")),
+    ("a nested union with a discriminator, through a $ref, stops the script",
+     {"oneOf": [{"$ref": "#/components/schemas/Inner"}, obj({"b": {"type": "string"}})]},
+     stops("discriminator")),
     ("properties named like annotations are compared, not ignored",
      union(obj({"description": {"type": "string"}}), obj({"description": {"type": "integer"}})), stops()),
     ("a union with properties beside it stops the script",
@@ -177,6 +186,16 @@ CASES = [
      obj({"p": {"type": "boolean", "default": True}}),
      lambda out, err: out is not None and "default" not in out["properties"]["p"]
      and "true" in out["properties"]["p"].get("description", "").lower()),
+    ("a server variable's default is kept, and the operation's schema defaults move",
+     obj({}),
+     lambda out, err: out is not None
+     and out["paths"]["/x"]["get"]["servers"][0]["variables"]["region"].get("default") == "us"
+     and out["paths"]["/x"]["servers"][0]["variables"]["region"].get("default") == "us"
+     and "default" not in out["paths"]["/x"]["get"]["parameters"][0]["schema"],
+     {"/x": {"servers": [{"url": "https://{region}.example.com", "variables": {"region": {"default": "us"}}}],
+             "get": {"servers": [{"url": "https://{region}.example.com", "variables": {"region": {"default": "us"}}}],
+                     "parameters": [{"name": "n", "in": "query", "schema": {"type": "integer", "default": 1}}],
+                     "responses": {"default": {"description": "Error"}}}}}),
     ("a property named default is kept",
      obj({"default": {"type": "string"}}), lambda out, err: out is not None and "default" in out["properties"]),
     ("an example with a default key is left alone",
@@ -190,8 +209,8 @@ CASES = [
 
 def main():
     failed = 0
-    for name, u, check in CASES:
-        out, err = run(u)
+    for name, u, check, *paths in CASES:
+        out, err = run(u, *paths)
         if not check(out, err):
             failed += 1
             print(f"FAIL {name}\n     got {json.dumps(out) if out is not None else err}", file=sys.stderr)

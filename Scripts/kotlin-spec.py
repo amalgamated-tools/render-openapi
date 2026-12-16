@@ -133,6 +133,12 @@ class Spec:
                 return None
             nested = self.object_members(schema, where)
             if nested is not None:
+                # Flattening keeps only the inner union's members, so stop on anything else it has.
+                keyword = "oneOf" if schema.get("oneOf") else "anyOf"
+                allowed = {keyword, "type", "nullable", "deprecated", "externalDocs"} | ANNOTATIONS
+                extra = {k for k in schema if k not in allowed and not k.startswith("x-")}
+                if extra:
+                    raise SystemExit(f"{where}: a nested union has {sorted(extra)}, which kotlin-spec.py can't merge")
                 # A nullable inner union lets its members be null too, once they're flattened.
                 out.extend({**m, "nullable": True} if schema.get("nullable") else m for m in nested)
             elif "allOf" in schema and self.builds_object(schema):
@@ -252,7 +258,9 @@ def move_defaults(node, path, names, moved):
                 node["description"] = f"{described.rstrip()}\n\n{note}" if described else note
             moved.append(path)
         for key, value, is_map in children(node, names):
-            move_defaults(value, f"{path}/{key}", is_map, moved)
+            # A server variable's `default` is required, and isn't a schema default.
+            if names or key != "servers":
+                move_defaults(value, f"{path}/{key}", is_map, moved)
     elif isinstance(node, list):
         for i, value in enumerate(node):
             move_defaults(value, f"{path}/{i}", False, moved)
