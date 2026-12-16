@@ -15148,7 +15148,7 @@
           "Projects & Environments"
         ],
         "summary": "Update environment",
-        "description": "Update the details of the environment with the provided ID.",
+        "description": "Update the details of the environment with the provided ID.\n\nEnabling environment protection or network isolation requires Pro or higher (Professional or higher on legacy pricing).\nRequests that fail this plan check return `403`.\n",
         "operationId": "update-environment",
         "requestBody": {
           "required": true,
