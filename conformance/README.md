@@ -281,7 +281,7 @@ language can be pointed at real recorded responses instead of hand-written fixtu
 
 ```sh
 uv run conformance/replay_server.py            # latest run, on http://127.0.0.1:8787/v1
-uv run conformance/replay_server.py out/<run-id> --port 9000
+uv run conformance/replay_server.py conformance/out/<run-id> --port 9000
 ```
 
 Requests match on method, path and query (order-insensitive). Repeated requests walk the recorded

@@ -96,10 +96,20 @@ def path_params(template: str | None, path: str) -> dict[str, str]:
     return dict(zip(names, m.groups())) if m else {}
 
 
+def _parses_as_json(text: str) -> bool:
+    try:
+        json.loads(text)
+    except ValueError:
+        return False
+    return True
+
+
 def sse_text(events: list[dict]) -> str:
     """Rebuild an event stream from events recorded as {event, id, data}. `data` was parsed when it
-    was JSON, so it's written back as JSON; a multi-line string goes out as one `data:` line per
-    line, which a reader joins back with newlines."""
+    was JSON, so it's written back as JSON. A string that would itself parse as JSON (`"123"`,
+    `"true"`) came from a JSON string literal, so it's written as one, or a reader would get a number
+    back. Any other string went out raw: a multi-line one as one `data:` line per line, which a
+    reader joins back with newlines."""
     out = []
     for ev in events:
         if ev.get("event") is not None:
@@ -107,7 +117,7 @@ def sse_text(events: list[dict]) -> str:
         if ev.get("id") is not None:
             out.append(f"id: {ev['id']}")
         data = ev.get("data")
-        text = data if isinstance(data, str) else json.dumps(data)
+        text = data if isinstance(data, str) and not _parses_as_json(data) else json.dumps(data)
         out.extend(f"data: {line}" for line in text.split("\n"))
         out.append("")
     return "\n".join(out) + ("\n" if out else "")
@@ -120,7 +130,8 @@ class Recording:
         self.exchanges = exchanges
         self._by_key: dict[tuple, list[int]] = defaultdict(list)
         for i, ex in enumerate(exchanges):
-            if self.replayable(ex) or ex.get("bodyKind") == "text":
+            # Text bodies are served as recorded placeholders; WebSocket messages (101) never are.
+            if ex.get("status") != 101 and (self.replayable(ex) or ex.get("bodyKind") == "text"):
                 self._by_key[self._key(ex["method"], ex["path"], recorded_query_key(ex.get("query")))].append(i)
         self._served: Counter = Counter()
         self.misses: list[dict] = []
@@ -195,18 +206,30 @@ def make_handler(recording: Recording) -> type[BaseHTTPRequestHandler]:
                 self.send_header("Content-Type", ctype)
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
-            self.send_header("Content-Length", str(len(body)))
+            if status != 204 and not 100 <= status < 200:  # RFC 9110 8.6: they carry no length
+                self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
+
+        def _drain_body(self) -> None:
+            if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+                while True:
+                    size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                    if size == 0:
+                        while self.rfile.readline() not in (b"\r\n", b"\n", b""):  # trailers
+                            pass
+                        return
+                    self.rfile.read(size + 2)  # the chunk and its CRLF
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
 
         def _json(self, status: int, body: Any, extra: dict | None = None) -> None:
             self._send(status, "application/json", json.dumps(body).encode(), extra)
 
         def _handle(self) -> None:
-            length = int(self.headers.get("Content-Length") or 0)
-            if length:
-                self.rfile.read(length)  # not compared; read so the connection can be reused
+            self._drain_body()  # not compared; read so the connection can be reused
             url = urlsplit(self.path)
             path = url.path
             if path.startswith(CONTROL):

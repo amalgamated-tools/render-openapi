@@ -38,6 +38,8 @@ EXCHANGES = [
         {"event": "status", "id": "2", "data": "line one\nline two"}],
        kind="events", query={"taskRunIds": "trn-1,trn-2"}, ctype="text/event-stream", op="streamTaskRunEvents"),
     ex("get", "/logs/subscribe", "/logs/subscribe", 101, {"message": "<redacted>"}, op="subscribeLogs"),
+    ex("get", "/logs/subscribe", "/logs/subscribe", 101, "<9 bytes, not JSON, not kept>", kind="text",
+       op="subscribeLogs"),
     ex("get", "/blueprints/{blueprintId}", "/blueprints/exs-1", 502, "<12 bytes of text/html, not kept>",
        kind="text", ctype="text/html"),
     ex("post", "/services/{serviceId}/restart", f"/services/{SRV}/restart", 404, {"message": "not found"},
@@ -108,6 +110,7 @@ def test_an_empty_body_is_served_empty(base):
     r = httpx.delete(f"{base}/v1/services/{SRV}")
     assert r.status_code == 204
     assert r.content == b""
+    assert "content-length" not in r.headers
 
 
 def test_an_event_stream_is_rebuilt_so_a_reader_gets_the_recorded_events(base):
@@ -127,8 +130,25 @@ def test_an_event_stream_is_rebuilt_so_a_reader_gets_the_recorded_events(base):
                       {"event": "status", "id": "2", "data": "line one\nline two"}]
 
 
-def test_websocket_messages_are_not_served(base):
-    assert httpx.get(f"{base}/v1/logs/subscribe").status_code == 404
+def test_websocket_messages_are_not_served_even_as_text(base):
+    for pinned in (None, "5", "6"):
+        headers = {"X-Replay-Exchange": pinned} if pinned else {}
+        assert httpx.get(f"{base}/v1/logs/subscribe", headers=headers).status_code == 404
+    assert len(httpx.get(f"{base}/__replay/misses").json()) == 3
+
+
+def test_a_chunked_request_body_leaves_the_connection_usable(base):
+    with httpx.Client(base_url=f"{base}/v1") as c:
+        r = c.post(f"/services/{SRV}/restart", content=iter([b'{"a":', b' 1}']))  # chunked, no length
+        assert r.status_code == 404 and r.json() == {"message": "not found"}
+        assert c.delete(f"/services/{SRV}").status_code == 204  # same connection, still in sync
+
+
+def test_a_json_looking_string_stays_a_string_in_an_event_stream():
+    text = replay_server.sse_text([{"event": None, "id": None, "data": d}
+                                   for d in ("123", "true", "null", '{"a": 1}', "plain", "two\nlines", "")])
+    datas = [line[len("data: "):] for line in text.split("\n") if line.startswith("data: ")]
+    assert datas == ['"123"', '"true"', '"null"', '"{\\"a\\": 1}"', "plain", "two", "lines", ""]
 
 
 def test_the_index_lists_every_exchange_with_path_params_and_replayability(base):
@@ -166,7 +186,8 @@ LIVE = {
     ("POST", f"/v1/services/{SRV}/restart"): (404, "application/json", b'{"message":"not found"}'),
     ("GET", "/v1/task-runs/events"): (200, "text/event-stream",
                                       b'event: status\nid: 1\ndata: {"status":"running"}\n\n'
-                                      b"event: status\nid: 2\ndata: line one\ndata: line two\n\n"),
+                                      b"event: status\nid: 2\ndata: line one\ndata: line two\n\n"
+                                      b'event: status\nid: 3\ndata: "123"\n\n'),
 }
 
 
@@ -189,7 +210,7 @@ def test_a_run_recorded_by_lib_client_replays_as_render_sent_it(tmp_path):
     c.request("post", f"/services/{SRV}/restart")
     c.request("delete", f"/services/{SRV}")
     status, events, _ = c.stream_events("/task-runs/events", params={"taskRunIds": ["trn-1"]}, timeout=5)
-    assert status == 200 and len(events) == 2
+    assert status == 200 and len(events) == 3 and events[2]["data"] == "123"
     c._exchanges.close()
 
     server = replay_server.serve(replay_server.Recording.load(tmp_path))
