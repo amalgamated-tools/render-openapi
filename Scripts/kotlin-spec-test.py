@@ -26,6 +26,11 @@ def union(a, b, keyword="oneOf"):
     return {keyword: [obj({"p": a}, ["p"]), obj({"p": b}, ["p"])]}
 
 
+# Literal values shaped like schemas the edits rewrite: an open enum and a union of objects.
+OPEN_ENUM = {"anyOf": [{"type": "string", "enum": ["a"]}, {"type": "string"}]}
+UNION_OF_OBJECTS = {"oneOf": [obj({"a": {"type": "string"}}), obj({"b": {"type": "string"}})]}
+
+
 SCHEMAS = {
     "Base": obj({"id": {"type": "string"}}, ["id"]),
     "Composed": {"allOf": [{"$ref": "#/components/schemas/Base"}, obj({"x": {"type": "string"}})]},
@@ -190,6 +195,20 @@ CASES = [
      {**union({"type": "string"}, {"type": "string"}),
       "anyOf": [obj({"a": {"type": "string"}}), obj({"b": {"type": "string"}})]},
      stops("oneOf and anyOf")),
+    ("a schema with both oneOf and anyOf stops the script even when anyOf is an open enum",
+     {"anyOf": [{"type": "string", "enum": ["a"]}, {"type": "string"}],
+      "oneOf": [obj({"a": {"type": "string"}}), obj({"b": {"type": "string"}})]},
+     stops("oneOf and anyOf")),
+    ("an object default with oneOf and anyOf keys is moved, not checked as a schema",
+     {**obj({"p": {"type": "string"}}), "default": {"oneOf": "first", "anyOf": "second"}},
+     lambda out, err: out is not None and "default" not in out and "first" in out.get("description", "")),
+    ("a property named default declared with both oneOf and anyOf stops the script",
+     obj({"default": {**UNION_OF_OBJECTS, "anyOf": [obj({"c": {"type": "string"}})]}}),
+     stops("oneOf and anyOf")),
+    ("a property named links or servers is still edited",
+     obj({"links": OPEN_ENUM, "servers": union({"type": "string"}, {"type": "string"}, "anyOf")}),
+     lambda out, err: out is not None and out["properties"]["links"].get("type") == "string"
+     and "anyOf" not in out["properties"]["links"] and "anyOf" not in out["properties"]["servers"]),
     ("a property declared as a union with another constraint stops the script",
      union({"oneOf": [obj({"a": {"type": "string"}}), obj({"b": {"type": "string"}})], "minProperties": 1},
            obj({"c": {"type": "string"}})), stops("nested union", "minProperties")),
@@ -200,7 +219,7 @@ CASES = [
      union({"nullable": True, "oneOf": [obj({"a": {"type": "string"}}), obj({"b": {"type": "string"}})]},
            obj({"c": {"type": "string"}})),
      lambda out, err: out is not None and out["properties"]["p"].get("nullable") is True),
-    ("server variable defaults and link values are kept, and the operation's schema defaults move",
+    ("server variable defaults and link values (even ones shaped like a union) are kept, and the operation's schema defaults move",
      obj({}),
      lambda out, err: out is not None
      and out["paths"]["/x"]["get"]["servers"][0]["variables"]["region"].get("default") == "us"
@@ -208,7 +227,8 @@ CASES = [
      and out["paths"]["/x"]["get"]["responses"]["200"]["links"]["L"]["server"]["variables"]["region"]
      .get("default") == "us"
      and out["paths"]["/x"]["get"]["responses"]["200"]["links"]["L"]["requestBody"] == {"default": "starter"}
-     and out["paths"]["/x"]["get"]["responses"]["200"]["links"]["L"]["parameters"] == {"default": "$request.path.id"}
+     and out["paths"]["/x"]["get"]["responses"]["200"]["links"]["L"]["parameters"]
+     == {"default": "$request.path.id", "plan": OPEN_ENUM, "kind": UNION_OF_OBJECTS}
      and "default" not in out["paths"]["/x"]["get"]["parameters"][0]["schema"],
      {"/x": {"servers": [{"url": "https://{region}.example.com", "variables": {"region": {"default": "us"}}}],
              "get": {"servers": [{"url": "https://{region}.example.com", "variables": {"region": {"default": "us"}}}],
@@ -216,7 +236,9 @@ CASES = [
                      "responses": {"default": {"description": "Error"},
                                    "200": {"description": "OK", "links": {"L": {
                                        "operationId": "x", "requestBody": {"default": "starter"},
-                                       "parameters": {"default": "$request.path.id"}, "server": {
+                                       "parameters": {"default": "$request.path.id",
+                                                      "plan": OPEN_ENUM, "kind": UNION_OF_OBJECTS},
+                                       "server": {
                                            "url": "https://{region}.example.com",
                                            "variables": {"region": {"default": "us"}}}}}}}}}}),
     ("a property named default is kept",
