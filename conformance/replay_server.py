@@ -20,7 +20,8 @@ How a request finds its answer:
    route.
 2. Otherwise it matches on method, path and query. The query is compared as a multiset of
    (name, value) pairs, so parameter order doesn't matter, and `a=1,2` equals `a=1&a=2`. Booleans
-   recorded as Python values match `true` and `false`. When several exchanges match (a resource
+   recorded as Python values match `true` and `false`, and None matches an empty value (`a=`), as
+   httpx sends it. The path is compared unescaped, as it was recorded. When several exchanges match (a resource
    polled while it changed state), they're served in recorded order, and the last one repeats.
 3. A request that matches nothing gets a `404` with a `message` saying so, and is listed at
    `/__replay/misses`.
@@ -55,7 +56,7 @@ from collections import Counter, defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from runs import has_exchanges, latest_recording  # noqa: E402
@@ -66,14 +67,14 @@ EXCHANGE_HEADER = "X-Replay-Exchange"
 
 def _query_value(v: Any) -> list[str]:
     """One recorded query value as the strings a client would send. httpx sends a list as repeated
-    parameters and a bool as `true` or `false`; a comma-separated value is split so `a=1,2` (OpenAPI's
-    `explode: false`) matches `a=1&a=2`."""
+    parameters, a bool as `true` or `false` and None as an empty value (`a=`); a comma-separated value
+    is split so `a=1,2` (OpenAPI's `explode: false`) matches `a=1&a=2`."""
     if isinstance(v, (list, tuple)):
         return [s for item in v for s in _query_value(item)]
     if isinstance(v, bool):
         return ["true" if v else "false"]
     if v is None:
-        return []
+        return [""]
     return str(v).split(",")
 
 
@@ -108,7 +109,7 @@ def sse_text(events: list[dict]) -> str:
     """Rebuild an event stream from events recorded as {event, id, data}. `data` was parsed when it
     was JSON, so it's written back as JSON. A string that would itself parse as JSON (`"123"`,
     `"true"`) came from a JSON string literal, so it's written as one, or a reader would get a number
-    back. Any other string went out raw: a multi-line one as one `data:` line per line, which a
+    back. So is one holding a carriage return, which a reader would take as a line break. Any other string went out raw: a multi-line one as one `data:` line per line, which a
     reader joins back with newlines."""
     out = []
     for ev in events:
@@ -117,7 +118,7 @@ def sse_text(events: list[dict]) -> str:
         if ev.get("id") is not None:
             out.append(f"id: {ev['id']}")
         data = ev.get("data")
-        text = data if isinstance(data, str) and not _parses_as_json(data) else json.dumps(data)
+        text = data if isinstance(data, str) and "\r" not in data and not _parses_as_json(data) else json.dumps(data)
         out.extend(f"data: {line}" for line in text.split("\n"))
         out.append("")
     return "\n".join(out) + ("\n" if out else "")
@@ -231,7 +232,7 @@ def make_handler(recording: Recording) -> type[BaseHTTPRequestHandler]:
         def _handle(self) -> None:
             self._drain_body()  # not compared; read so the connection can be reused
             url = urlsplit(self.path)
-            path = url.path
+            path = unquote(url.path)  # lib.Client records the path as the caller wrote it, unescaped
             if path.startswith(CONTROL):
                 route = path[len(CONTROL):]
                 if self.command == "GET" and route == "/exchanges":

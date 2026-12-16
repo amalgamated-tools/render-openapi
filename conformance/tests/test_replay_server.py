@@ -44,6 +44,8 @@ EXCHANGES = [
        kind="text", ctype="text/html"),
     ex("post", "/services/{serviceId}/restart", f"/services/{SRV}/restart", 404, {"message": "not found"},
        op="restartService"),
+    ex("get", "/services/{serviceId}/secret-files/{name}", f"/services/{SRV}/secret-files/a file.txt", 200,
+       {"name": "a file.txt"}, query={"stepKey": None, "tags": ["x", None]}),
 ]
 
 
@@ -137,6 +139,18 @@ def test_websocket_messages_are_not_served_even_as_text(base):
     assert len(httpx.get(f"{base}/__replay/misses").json()) == 3
 
 
+def test_a_null_query_value_matches_the_empty_value_httpx_sent(base):
+    url = f"{base}/v1/services/{SRV}/secret-files/a file.txt"
+    assert httpx.get(url, params={"stepKey": None, "tags": ["x", None]}).json() == {"name": "a file.txt"}
+    assert httpx.get(url, params={"tags": ["x", None]}).status_code == 404  # leaving it out isn't the same
+
+
+def test_a_percent_escaped_path_matches_the_unescaped_recorded_one(base):
+    url = f"{base}/v1/services/{SRV}/secret-files/a%20file.txt?stepKey=&tags=x&tags="
+    assert httpx.get(url).status_code == 200
+    assert httpx.get(url, headers={"X-Replay-Exchange": "9"}).status_code == 200
+
+
 def test_a_chunked_request_body_leaves_the_connection_usable(base):
     with httpx.Client(base_url=f"{base}/v1") as c:
         r = c.post(f"/services/{SRV}/restart", content=iter([b'{"a":', b' 1}']))  # chunked, no length
@@ -146,9 +160,9 @@ def test_a_chunked_request_body_leaves_the_connection_usable(base):
 
 def test_a_json_looking_string_stays_a_string_in_an_event_stream():
     text = replay_server.sse_text([{"event": None, "id": None, "data": d}
-                                   for d in ("123", "true", "null", '{"a": 1}', "plain", "two\nlines", "")])
+                                   for d in ("123", "true", "null", '{"a": 1}', "plain", "two\nlines", "", "cr\rhere")])
     datas = [line[len("data: "):] for line in text.split("\n") if line.startswith("data: ")]
-    assert datas == ['"123"', '"true"', '"null"', '"{\\"a\\": 1}"', "plain", "two", "lines", ""]
+    assert datas == ['"123"', '"true"', '"null"', '"{\\"a\\": 1}"', "plain", "two", "lines", "", '"cr\\rhere"']
 
 
 def test_the_index_lists_every_exchange_with_path_params_and_replayability(base):
@@ -187,7 +201,8 @@ LIVE = {
     ("GET", "/v1/task-runs/events"): (200, "text/event-stream",
                                       b'event: status\nid: 1\ndata: {"status":"running"}\n\n'
                                       b"event: status\nid: 2\ndata: line one\ndata: line two\n\n"
-                                      b'event: status\nid: 3\ndata: "123"\n\n'),
+                                      b'event: status\nid: 3\ndata: "123"\n\n'
+                                      b'event: status\nid: 4\ndata: "first\\rsecond"\n\n'),
 }
 
 
@@ -210,7 +225,8 @@ def test_a_run_recorded_by_lib_client_replays_as_render_sent_it(tmp_path):
     c.request("post", f"/services/{SRV}/restart")
     c.request("delete", f"/services/{SRV}")
     status, events, _ = c.stream_events("/task-runs/events", params={"taskRunIds": ["trn-1"]}, timeout=5)
-    assert status == 200 and len(events) == 3 and events[2]["data"] == "123"
+    assert status == 200 and len(events) == 4 and events[2]["data"] == "123"
+    assert events[3]["data"] == "first\rsecond"
     c._exchanges.close()
 
     server = replay_server.serve(replay_server.Recording.load(tmp_path))
