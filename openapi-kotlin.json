@@ -22678,7 +22678,7 @@
                   },
                   "plan": {
                     "x-go-type": "SandboxPlan",
-                    "description": "The compute plan for the sandbox. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The `starter`, `standard`, and `pro` plans are deprecated.",
+                    "description": "The compute plan for the sandbox. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
                     "type": "string"
                   },
                   "timeoutSeconds": {
@@ -22790,7 +22790,7 @@
                         },
                         "plan": {
                           "x-go-type": "SandboxPlan",
-                          "description": "The sandbox's compute plan. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The `starter`, `standard`, and `pro` plans are deprecated.",
+                          "description": "The sandbox's compute plan. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
                           "type": "string"
                         },
                         "networkPolicy": {
@@ -23395,7 +23395,7 @@
                         },
                         "plan": {
                           "x-go-type": "SandboxPlan",
-                          "description": "The sandbox's compute plan. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The `starter`, `standard`, and `pro` plans are deprecated.",
+                          "description": "The sandbox's compute plan. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
                           "type": "string"
                         },
                         "networkPolicy": {
@@ -24464,7 +24464,7 @@
                     },
                     "plan": {
                       "x-go-type": "SandboxPlan",
-                      "description": "The source sandbox's compute plan when the snapshot was captured. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The `starter`, `standard`, and `pro` plans are deprecated.",
+                      "description": "The source sandbox's compute plan when the snapshot was captured. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
                       "type": "string"
                     },
                     "requestedAt": {
@@ -26697,7 +26697,7 @@
                     },
                     "plan": {
                       "x-go-type": "SandboxPlan",
-                      "description": "The source sandbox's compute plan when the snapshot was captured. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The `starter`, `standard`, and `pro` plans are deprecated.",
+                      "description": "The source sandbox's compute plan when the snapshot was captured. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
                       "type": "string"
                     },
                     "requestedAt": {
@@ -33215,7 +33215,7 @@
               },
               "plan": {
                 "x-go-type": "SandboxPlan",
-                "description": "The sandbox's compute plan. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The `starter`, `standard`, and `pro` plans are deprecated.",
+                "description": "The sandbox's compute plan. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
                 "type": "string"
               },
               "networkPolicy": {
@@ -33425,7 +33425,7 @@
               },
               "plan": {
                 "x-go-type": "SandboxPlan",
-                "description": "The source sandbox's compute plan when the snapshot was captured. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The `starter`, `standard`, and `pro` plans are deprecated.",
+                "description": "The source sandbox's compute plan when the snapshot was captured. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
                 "type": "string"
               },
               "requestedAt": {

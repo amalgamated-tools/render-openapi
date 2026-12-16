@@ -132,7 +132,8 @@ class Spec:
                 return None
             nested = self.object_members(schema, where)
             if nested is not None:
-                out.extend(nested)
+                # A nullable inner union lets its members be null too, once they're flattened.
+                out.extend({**m, "nullable": True} if schema.get("nullable") else m for m in nested)
             elif "allOf" in schema and self.builds_object(schema):
                 composed = True
             elif schema.get("type") == "object" or "properties" in schema:
@@ -183,6 +184,8 @@ def merge_objects(spec, members, where):
         else:
             properties[name] = merge_declarations(spec, props, f"{where}/properties/{name}")
     merged = {"type": "object", "properties": properties}
+    if any(member.get("nullable") for member in members):
+        merged["nullable"] = True
     required = [r for r in members[0].get("required", []) if all(r in m.get("required", []) for m in members)]
     if required:
         merged["required"] = required
@@ -259,13 +262,10 @@ def open_enums_to_strings(node, path, changed, names=False):
                 and all(set(m) <= {"type", "enum", "description", "x-enum-varnames"} for m in members)):
             enum = next(m for m in members if "enum" in m)
             # The field's description may point at the enum's name for its values; list them instead.
-            # The enum's own description starts with what the field is, which the field's description
-            # already says, so keep only the rest (sandbox `plan`: which plans are deprecated).
+            # Keep all of the enum's own description, which can say which values are deprecated.
             field = re.sub(r"\s*See `[^`]+` for known values\.", "", node.get("description", "")).strip()
-            about = enum.get("description", "").strip()
-            if field:
-                about = re.split(r"(?<=\.)\s+", about, maxsplit=1)[1] if re.search(r"\.\s", about) else ""
-            parts = [field, "Known values: " + ", ".join(f"`{v}`" for v in enum["enum"]) + ".", about]
+            parts = [field, "Known values: " + ", ".join(f"`{v}`" for v in enum["enum"]) + ".",
+                     enum.get("description", "").strip()]
             del node["anyOf"]
             node["type"] = "string"
             node["description"] = " ".join(p for p in parts if p)

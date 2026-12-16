@@ -102,6 +102,16 @@ CASES = [
      union({"type": "object", "nullable": True, "properties": {"a": {"type": "string"}}}, obj({"b": {"type": "string"}})),
      lambda out, err: (out is not None and out["properties"]["p"].get("nullable") is True
                        and set(out["properties"]["p"]["properties"]) == {"a", "b"})),
+    ("a nullable member makes a merged union nullable",
+     {"anyOf": [{**obj({"a": {"type": "string"}}), "nullable": True}, obj({"b": {"type": "string"}})]},
+     lambda out, err: out is not None and out.get("nullable") is True and set(out["properties"]) == {"a", "b"}),
+    ("a nullable inner union makes the merged union nullable",
+     {"oneOf": [{"nullable": True, "oneOf": [obj({"a": {"type": "string"}}), obj({"c": {"type": "string"}})]},
+                obj({"b": {"type": "string"}})]},
+     lambda out, err: out is not None and out.get("nullable") is True and set(out["properties"]) == {"a", "b", "c"}),
+    ("a union of non-nullable members stays non-nullable",
+     {"oneOf": [obj({"a": {"type": "string"}}), obj({"b": {"type": "string"}})]},
+     lambda out, err: out is not None and "nullable" not in out),
     ("properties named like annotations are compared, not ignored",
      union(obj({"description": {"type": "string"}}), obj({"description": {"type": "integer"}})), stops()),
     ("a union with properties beside it stops the script",
@@ -138,7 +148,12 @@ CASES = [
                 "anyOf": [{"type": "string", "enum": ["a", "b"], "x-enum-varnames": ["A", "B"],
                            "description": "A plan. Plan a is deprecated."}, {"type": "string"}]}}),
      lambda out, err: out is not None and out["properties"]["p"]
-     == {"type": "string", "description": "The plan. Known values: `a`, `b`. Plan a is deprecated."}),
+     == {"type": "string", "description": "The plan. Known values: `a`, `b`. A plan. Plan a is deprecated."}),
+    ("an enum description of one sentence is kept beside the field's",
+     obj({"p": {"description": "The plan.",
+                "anyOf": [{"type": "string", "enum": ["a"], "description": "Plan a is deprecated."}, {"type": "string"}]}}),
+     lambda out, err: out is not None and out["properties"]["p"]["description"]
+     == "The plan. Known values: `a`. Plan a is deprecated."),
     ("an open enum without its own description uses the enum's",
      obj({"p": {"anyOf": [{"type": "string", "enum": ["a"], "description": "A plan."}, {"type": "string"}]}}),
      lambda out, err: out is not None and out["properties"]["p"]
