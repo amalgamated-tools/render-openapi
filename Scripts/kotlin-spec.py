@@ -35,9 +35,10 @@ conformance harness (5,561 responses over 216 operations). From openapi.json, 15
    is `nullable` if any member's is, and keeps a string's `format` and other constraints when
    every member has the same ones. Any other disagreement stops the script, so a new one is
    noticed rather than guessed at. So does an object built with `allOf`, and a union with
-   `properties` or other constraints beside it, and a member with `additionalProperties` or
-   `patternProperties`: merging those would drop a field or a map's value type. openapi.json has
-   none of these today. Scripts/kotlin-spec-test.py tests these rules on small specs.
+   `properties` or other constraints beside it, and a member with any keyword besides `type`,
+   `properties`, `required`, `nullable` and annotations, such as `additionalProperties` or
+   `minProperties`: merging those would drop a field, a map's value type or a constraint.
+   openapi.json has none of these today. Scripts/kotlin-spec-test.py tests these rules on small specs.
 
 4. Every schema `default` moves into the description, unless that already mentions a default. The generator makes a default the Kotlin
    parameter's default value, and Moshi sends it, so leaving a field out sends the default instead
@@ -163,11 +164,15 @@ def shape(schema, names=False):
     return schema
 
 
+# The keys a union member may have. merge_objects keeps `properties`, `required` and `nullable`.
+MEMBER_KEYS = {"type", "properties", "required", "nullable", "deprecated", "externalDocs"} | ANNOTATIONS
+
+
 def merge_objects(spec, members, where):
     for member in members:
-        maps = {"additionalProperties", "patternProperties"} & set(member)
-        if maps:
-            raise SystemExit(f"{where}: a member has {sorted(maps)}, which kotlin-spec.py can't merge")
+        extra = {k for k in member if k not in MEMBER_KEYS and not k.startswith("x-")}
+        if extra:
+            raise SystemExit(f"{where}: a member has {sorted(extra)}, which kotlin-spec.py can't merge")
     names = []
     candidates = {}
     for member in members:
