@@ -121,6 +121,8 @@ class Spec:
     def object_members(self, node, where):
         """The object schemas a union is made of, with nested unions flattened, or None if it isn't
         a union of objects. Stops on a union of objects that one of them builds with `allOf`."""
+        if "oneOf" in node and "anyOf" in node:
+            raise SystemExit(f"{where}: a schema has both oneOf and anyOf, which kotlin-spec.py can't merge")
         members = node.get("oneOf") or node.get("anyOf")
         if not isinstance(members, list) or not members:
             return None
@@ -266,9 +268,9 @@ def move_defaults(node, path, names, moved):
                 node["description"] = f"{described.rstrip()}\n\n{note}" if described else note
             moved.append(path)
         for key, value, is_map in children(node, names):
-            # A server variable's `default` is required, and isn't a schema default. Links have one
-            # `server`; paths and operations have a list of `servers`.
-            if names or key not in {"server", "servers"}:
+            # A server variable's `default` is required, and isn't a schema default. A link holds
+            # only literal values (`parameters`, `requestBody`, `server`), so it's skipped whole.
+            if names or key not in {"links", "servers"}:
                 move_defaults(value, f"{path}/{key}", is_map, moved)
     elif isinstance(node, list):
         for i, value in enumerate(node):

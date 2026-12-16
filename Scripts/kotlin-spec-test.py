@@ -186,6 +186,10 @@ CASES = [
      obj({"p": {"type": "boolean", "default": True}}),
      lambda out, err: out is not None and "default" not in out["properties"]["p"]
      and "true" in out["properties"]["p"].get("description", "").lower()),
+    ("a union with both oneOf and anyOf stops the script",
+     {**union({"type": "string"}, {"type": "string"}),
+      "anyOf": [obj({"a": {"type": "string"}}), obj({"b": {"type": "string"}})]},
+     stops("oneOf and anyOf")),
     ("a property declared as a union with another constraint stops the script",
      union({"oneOf": [obj({"a": {"type": "string"}}), obj({"b": {"type": "string"}})], "minProperties": 1},
            obj({"c": {"type": "string"}})), stops("nested union", "minProperties")),
@@ -196,20 +200,23 @@ CASES = [
      union({"nullable": True, "oneOf": [obj({"a": {"type": "string"}}), obj({"b": {"type": "string"}})]},
            obj({"c": {"type": "string"}})),
      lambda out, err: out is not None and out["properties"]["p"].get("nullable") is True),
-    ("a server variable's default is kept, and the operation's schema defaults move",
+    ("server variable defaults and link values are kept, and the operation's schema defaults move",
      obj({}),
      lambda out, err: out is not None
      and out["paths"]["/x"]["get"]["servers"][0]["variables"]["region"].get("default") == "us"
      and out["paths"]["/x"]["servers"][0]["variables"]["region"].get("default") == "us"
      and out["paths"]["/x"]["get"]["responses"]["200"]["links"]["L"]["server"]["variables"]["region"]
      .get("default") == "us"
+     and out["paths"]["/x"]["get"]["responses"]["200"]["links"]["L"]["requestBody"] == {"default": "starter"}
+     and out["paths"]["/x"]["get"]["responses"]["200"]["links"]["L"]["parameters"] == {"default": "$request.path.id"}
      and "default" not in out["paths"]["/x"]["get"]["parameters"][0]["schema"],
      {"/x": {"servers": [{"url": "https://{region}.example.com", "variables": {"region": {"default": "us"}}}],
              "get": {"servers": [{"url": "https://{region}.example.com", "variables": {"region": {"default": "us"}}}],
                      "parameters": [{"name": "n", "in": "query", "schema": {"type": "integer", "default": 1}}],
                      "responses": {"default": {"description": "Error"},
                                    "200": {"description": "OK", "links": {"L": {
-                                       "operationId": "x", "server": {
+                                       "operationId": "x", "requestBody": {"default": "starter"},
+                                       "parameters": {"default": "$request.path.id"}, "server": {
                                            "url": "https://{region}.example.com",
                                            "variables": {"region": {"default": "us"}}}}}}}}}}),
     ("a property named default is kept",
