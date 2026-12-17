@@ -17,7 +17,7 @@ jobs:
       - run: Scripts/check.sh
 
   rust:
-    name: Rust client generates and compiles
+    name: Rust client generates and decodes replayed responses
     runs-on: ubuntu-latest
     env:
       PROGENITOR_VERSION: 0.17.1 # keep in step with update.yml
@@ -35,7 +35,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-registry-${{ runner.os }}-${{ hashFiles('openapi-rust.json') }}
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('openapi-rust.json', 'conformance/replay-rust/Cargo.lock') }}
           restore-keys: cargo-registry-${{ runner.os }}-
       # progenitor formats its output with unstable rustfmt options, which only nightly rustfmt accepts.
       - run: rustup toolchain install nightly --profile minimal --component rustfmt

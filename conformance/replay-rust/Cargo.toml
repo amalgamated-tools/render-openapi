@@ -1,0 +1,16 @@
+# The Rust replay driver. Scripts/rust-check.sh generates the client into ../client next to a copy
+# of this folder, so the path dependency below only resolves there.
+[package]
+name = "replay-rust"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+render-client = { path = "../client" }
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[workspace]

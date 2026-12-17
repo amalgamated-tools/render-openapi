@@ -34,7 +34,7 @@ gets the same fixes. It's the shared input for:
 | `Scripts/patch.sh` | Applies the patches, in order, to a spec file. |
 | `Scripts/update.sh` | Downloads the live spec into `upstream.json` and rebuilds `openapi.json`. |
 | `Scripts/check.sh` | Confirms `openapi.json` and each language variant are exactly what the scripts produce, and that the patches are idempotent. |
-| `Scripts/rust-check.sh` | Generates a Rust client from `openapi-rust.json` with progenitor and runs `cargo check` on it. |
+| `Scripts/rust-check.sh` | Generates a Rust client from `openapi-rust.json` with progenitor, runs `cargo check` on it, and decodes recorded responses served by `conformance/replay_server.py` with it. |
 | `Scripts/ruby-check.sh` | Generates a Ruby client from `openapi-ruby.json` with openapi-generator, loads it, and decodes task and flow runs with each form of `input`. |
 | `Scripts/go-check.sh` | Generates a Go client from `openapi.json` with oapi-codegen, checks it has a parse function for every operation, and decodes recorded responses served by `conformance/replay_server.py` with it. |
 | `Scripts/kotlin-check.sh` | Generates a Kotlin client from `openapi-kotlin.json` with openapi-generator, compiles it, and checks that it decodes and serializes what `Scripts/kotlin-spec.py` changes. |
@@ -139,7 +139,7 @@ Scripts/check.sh
 ```
 
 Requires `bash`, `curl`, `jq` and Python 3. CI also runs `Scripts/rust-check.sh`, which needs
-`cargo` and [`cargo-progenitor`](https://crates.io/crates/cargo-progenitor) at the version pinned in
+Python 3, `cargo` and [`cargo-progenitor`](https://crates.io/crates/cargo-progenitor) at the version pinned in
 `.github/workflows/ci.yml`, plus a nightly `rustfmt`, since progenitor formats its output with
 unstable options:
 
