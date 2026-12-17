@@ -722,6 +722,45 @@ def test_every_response_is_recorded_retries_included(tmp_path, statuses):
     assert recorded == statuses
 
 
+def test_a_get_that_times_out_is_retried(tmp_path):
+    fake = FakeRender({})
+    calls = []
+
+    def handle(req):
+        calls.append(req)
+        if len(calls) < 3:
+            raise httpx.ReadTimeout("timed out", request=req)
+        return httpx.Response(200, json=[])
+    fake.handle = handle
+    c = client(tmp_path, fake)
+    assert c.request("get", "/owners").status_code == 200
+    assert len(calls) == 3
+    c._exchanges.close()
+    # A timeout has no response, so only the reply that came back is recorded.
+    assert len((tmp_path / "exchanges.jsonl").read_text().splitlines()) == 1
+
+
+def test_a_get_that_keeps_timing_out_raises(tmp_path):
+    fake = FakeRender({})
+    calls = []
+    fake.handle = lambda req: (calls.append(req), (_ for _ in ()).throw(httpx.ConnectTimeout("x", request=req)))[1]
+    c = client(tmp_path, fake)
+    with pytest.raises(httpx.ConnectTimeout):
+        c.request("get", "/owners")
+    assert len(calls) == 6
+
+
+def test_a_write_that_times_out_is_not_retried(tmp_path):
+    fake = FakeRender({})
+    calls = []
+    fake.handle = lambda req: (calls.append(req), (_ for _ in ()).throw(httpx.ReadTimeout("x", request=req)))[1]
+    c = client(tmp_path, fake)
+    c.writes_allowed = True
+    with pytest.raises(httpx.ReadTimeout):
+        c.request("post", "/env-groups", json_body={"ownerId": OWN, "name": "conformance-x", "envVars": []})
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize("run_id", ["r1-srv", "r1-prj", "x-evg", "Bad_ID"])
 def test_sweep_refuses_a_run_id_record_would_refuse(run_id, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["sweep.py", "--run-id", run_id])
