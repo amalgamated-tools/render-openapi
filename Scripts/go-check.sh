@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Generates a Go client from openapi.json with oapi-codegen, builds conformance/replay-go against
 # it, and replays recordings through conformance/replay_server.py: every replayable response in
-# conformance/replay-go/testdata/good must decode, and the one in testdata/bad must not. So a spec
+# conformance/replay-testdata/good must decode, and the one in replay-testdata/bad must not. So a spec
 # change that breaks the Go client fails here, and so does a driver that stops really decoding.
 #
 # Usage: Scripts/go-check.sh [recording folder]
@@ -102,12 +102,12 @@ fi
 
 # Six operations decode, including a 204, a 404, a polled resource, an escaped path and an event
 # stream; the WebSocket exchange is skipped.
-replay -base "$(start_server conformance/replay-go/testdata/good)" -expect 6
+replay -base "$(start_server conformance/replay-testdata/good)" -expect 6
 
 # A createdAt that isn't a string must not decode.
-if replay -base "$(start_server conformance/replay-go/testdata/bad)" >"$work/bad.log"; then
+if replay -base "$(start_server conformance/replay-testdata/bad)" >"$work/bad.log"; then
   cat "$work/bad.log" >&2
-  echo "replay-go accepted testdata/bad, so it isn't really decoding." >&2
+  echo "replay-go accepted replay-testdata/bad, so it isn't really decoding." >&2
   exit 1
 fi
 echo "openapi.json generates a Go client with a parse function for all $ops operations, and it decodes the replayed fixtures."

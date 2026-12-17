@@ -304,7 +304,7 @@ What keeps it from drifting:
 `replay-go/` walks `/__replay/exchanges` and decodes each replayable exchange (pinned with
 `X-Replay-Exchange`) with the parse function oapi-codegen generates from `openapi.json`.
 `Scripts/go-check.sh` generates the client, builds the driver and runs it. In CI it replays the
-fixtures in `replay-go/testdata`: everything in `good` must decode, and the one exchange in `bad`
+fixtures in `replay-testdata`: everything in `good` must decode, and the one exchange in `bad`
 must not, so a driver that stops really decoding fails too. To replay a conformance run instead:
 
 ```sh
@@ -316,10 +316,28 @@ the first error for the operation. The generated client doesn't compile on its o
 `openapi.json` names a Go type for a sandbox's `plan` (`x-go-type: SandboxPlan`) that Render's own Go
 SDK defines; `replay-go/render/extra.go` defines it as a string.
 
+### Rust driver
+
+`replay-rust/` does the same for the client progenitor generates from `openapi-rust.json`.
+progenitor has no standalone parse functions, only one method per operation that sends the request
+and then decodes the response in a `match` on the status code. `replay-rust/gen_replay.py` copies
+each of those `match` blocks unchanged into a decoder that takes a response, so a replayed response
+decodes exactly as the method would decode it; it fails if a method doesn't have that shape.
+`Scripts/rust-check.sh` generates the client and the decoders, builds the driver (its dependencies
+are locked in `replay-rust/Cargo.lock`) and replays the same fixtures as the Go check:
+
+```sh
+Scripts/rust-check.sh conformance/out/<run-id>   # also writes replay_rust.json into the run
+```
+
+A status the spec doesn't declare for the operation counts as a failure. The three operations
+`openapi-rust.json` leaves out (the multipart upload, the event stream and the WebSocket; see
+`Scripts/rust-spec.py`) are reported as `not in openapi-rust.json` and don't fail the check.
+
 ## Not covered yet
 
-- Swift, Rust, Ruby and Kotlin drivers for `/__replay/exchanges`, like `replay-go`.
-- `replay_go.json` in `check.py`'s report, next to the Python SDK's result.
+- Swift, Ruby and Kotlin drivers for `/__replay/exchanges`, like `replay-go`.
+- `replay_go.json` and `replay_rust.json` in `check.py`'s report, next to the Python SDK's result.
 - A scheduled GitHub Action. It would need the scoped key and the owner ID as secrets. Add it once
   a few manual runs show cleanup is reliable.
 - Write operations with no scenario: those that need a resource the harness won't create
