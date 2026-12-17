@@ -1,0 +1,1 @@
+{"at": "2026-12-17T00:00:00Z", "scenario": "fixture", "operationId": "retrieve-deploy", "method": "get", "template": "/services/{serviceId}/deploys/{deployId}", "path": "/services/srv-1/deploys/dep-1", "query": null, "requestBody": null, "status": 200, "contentType": "application/json; charset=utf-8", "bodyKind": "json", "body": {"id": "dep-1", "status": "live", "createdAt": 5}}
