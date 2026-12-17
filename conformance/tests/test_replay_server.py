@@ -139,6 +139,13 @@ def test_websocket_messages_are_not_served_even_as_text(base):
     assert len(httpx.get(f"{base}/__replay/misses").json()) == 3
 
 
+def test_an_event_stream_with_no_recorded_type_is_served_as_text_event_stream():
+    e = ex("get", "/task-runs/events", "/task-runs/events", 200, [], kind="events", ctype=None)
+    assert replay_server.response_for(e)[1] == "text/event-stream"
+    e["contentType"] = "application/json"  # a stray type can't relabel an event stream
+    assert replay_server.response_for(e)[1] == "text/event-stream"
+
+
 def test_a_null_query_value_matches_the_empty_value_httpx_sent(base):
     url = f"{base}/v1/services/{SRV}/secret-files/a file.txt"
     assert httpx.get(url, params={"stepKey": None, "tags": ["x", None]}).json() == {"name": "a file.txt"}
@@ -198,7 +205,7 @@ LIVE = {
     ("GET", f"/v1/services/{SRV}"): (200, "application/json", json.dumps({"id": SRV, "name": "web"}).encode()),
     ("DELETE", f"/v1/services/{SRV}"): (204, None, b""),
     ("POST", f"/v1/services/{SRV}/restart"): (404, "application/json", b'{"message":"not found"}'),
-    ("GET", "/v1/task-runs/events"): (200, "text/event-stream",
+    ("GET", "/v1/task-runs/events"): (200, "text/event-stream; charset=utf-8",
                                       b'event: status\nid: 1\ndata: {"status":"running"}\n\n'
                                       b"event: status\nid: 2\ndata: line one\ndata: line two\n\n"
                                       b'event: status\nid: 3\ndata: "123"\n\n'
@@ -250,6 +257,8 @@ def test_a_run_recorded_by_lib_client_replays_as_render_sent_it(tmp_path):
                         base_url=f"http://{host}:{port}/v1")
         status2, events2, closed = c2.stream_events("/task-runs/events", params={"taskRunIds": ["trn-1"]}, timeout=5)
         assert (status2, events2, closed) == (200, events, True)
+        sse = replay.get("/task-runs/events", params={"taskRunIds": ["trn-1"]})
+        assert sse.headers["content-type"] == "text/event-stream; charset=utf-8"
         assert httpx.get(f"http://{host}:{port}/__replay/misses").json() == []
     finally:
         server.shutdown()

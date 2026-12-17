@@ -34,8 +34,9 @@ What can't be replayed:
 - A body recorded as `text` is kept only as a placeholder (`<N bytes of …, not kept>`). It's served
   as recorded, with `"replayable": false` in the index, so a driver can skip it.
 - WebSocket messages (status `101`) aren't served at all, and are marked the same way.
-- An event stream (`bodyKind: "events"`) is served as `text/event-stream`, rebuilt from the parsed
-  events. Comments and `retry:` lines weren't recorded, so they aren't sent.
+- An event stream (`bodyKind: "events"`) is rebuilt from the parsed events and served with its
+  recorded content type, parameters included (plain `text/event-stream` if none was recorded).
+  Comments and `retry:` lines weren't recorded, so they aren't sent.
 
 Control routes, all `GET`:
 
@@ -188,7 +189,9 @@ def response_for(ex: dict) -> tuple[int, str | None, bytes]:
     if kind == "empty":
         return ex["status"], ctype, b""
     if kind == "events":
-        return ex["status"], "text/event-stream", sse_text(body or []).encode()
+        # Keep the recorded type and its parameters (charset=utf-8); the body is always an event stream.
+        sse = ctype if (ctype or "").split(";")[0].strip().lower() == "text/event-stream" else "text/event-stream"
+        return ex["status"], sse, sse_text(body or []).encode()
     if kind == "json":
         return ex["status"], ctype or "application/json", json.dumps(body).encode()
     return ex["status"], ctype or "text/plain", str(body).encode()
