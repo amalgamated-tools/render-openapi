@@ -693,11 +693,21 @@ class Client:
             sent = dict(form or {}) | {k: f"<file {v[0]}>" for k, v in (files or {}).items()}
         attempts = 6
         for attempt in range(attempts):
-            if form is not None or files is not None:
-                resp = self._http.request(method.upper(), path, params=params, data=form, files=files)
-            else:
-                resp = self._http.request(method.upper(), path, params=params,
-                                          json=json_body if json_body is not None else None)
+            try:
+                if form is not None or files is not None:
+                    resp = self._http.request(method.upper(), path, params=params, data=form, files=files)
+                else:
+                    resp = self._http.request(method.upper(), path, params=params,
+                                              json=json_body if json_body is not None else None)
+            except httpx.TimeoutException as e:
+                # Only a GET is retried: a write that timed out may still have been applied, and
+                # sending it again could create a second resource. There's no response to record.
+                if method != "get" or attempt == attempts - 1:
+                    raise
+                wait = 2 ** attempt
+                print(f"    {type(e).__name__}; waiting {wait}s", file=sys.stderr)
+                time.sleep(wait)
+                continue
             # Every response is recorded, a 429 that's retried included, so each one is checked.
             if record:
                 self._record(method, path, params, sent, resp)
