@@ -274,10 +274,37 @@ generated `_parse_response` with `raise_on_unexpected_status=True`, and keeps th
 each operation. The TypeScript SDK has no runtime decoder; its types come from the same internal
 schema, so a schema failure here means its types are wrong, not that it crashes.
 
+## Replay server
+
+`replay_server.py` serves a recording over HTTP as if it were Render's API, so any client in any
+language can be pointed at real recorded responses instead of hand-written fixtures:
+
+```sh
+uv run conformance/replay_server.py            # latest run, on http://127.0.0.1:8787/v1
+uv run conformance/replay_server.py conformance/out/<run-id> --port 9000
+```
+
+Requests match on method, path and query (order-insensitive). Repeated requests walk the recorded
+sequence. `GET /__replay/exchanges` lists every exchange with its operation and path parameters, so
+a driver can call each operation through its generated client; `X-Replay-Exchange: <n>` pins one
+exchange. `GET /__replay/misses` lists requests that matched nothing. The module docstring has the
+details and the limits (WebSocket and `text` bodies aren't replayable).
+
+What keeps it from drifting:
+
+- It reads only `exchanges.jsonl`, the file `lib.Client` writes. A test records a run through the
+  real `lib.Client` (against a mock transport), replays it, and checks that status, content type,
+  body and the parsed event stream all come back as the mock sent them. A change to the recording
+  format fails that test.
+- Its source of truth is a live run. Re-recording refreshes it; nothing in it is maintained by hand.
+- `/__replay/misses` makes a client calling something that wasn't recorded visible, not silent.
+
 ## Not covered yet
 
-- Go replay. oapi-codegen's `ParseXxxResponse` is in an `internal` package.
-- Swift replay through render-swift.
+- Go replay. oapi-codegen's `ParseXxxResponse` is in an `internal` package. The replay server makes
+  this possible through the public client instead.
+- Swift replay through render-swift (also possible now through the replay server).
+- Drivers that walk `/__replay/exchanges` with each generated client in CI.
 - A scheduled GitHub Action. It would need the scoped key and the owner ID as secrets. Add it once
   a few manual runs show cleanup is reliable.
 - Write operations with no scenario: those that need a resource the harness won't create
