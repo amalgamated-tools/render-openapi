@@ -299,12 +299,27 @@ What keeps it from drifting:
 - Its source of truth is a live run. Re-recording refreshes it; nothing in it is maintained by hand.
 - `/__replay/misses` makes a client calling something that wasn't recorded visible, not silent.
 
+### Go driver
+
+`replay-go/` walks `/__replay/exchanges` and decodes each replayable exchange (pinned with
+`X-Replay-Exchange`) with the parse function oapi-codegen generates from `openapi.json`.
+`Scripts/go-check.sh` generates the client, builds the driver and runs it. In CI it replays the
+fixtures in `replay-go/testdata`: everything in `good` must decode, and the one exchange in `bad`
+must not, so a driver that stops really decoding fails too. To replay a conformance run instead:
+
+```sh
+Scripts/go-check.sh conformance/out/<run-id>   # also writes replay_go.json into the run
+```
+
+`replay_go.json` is keyed like `replay_python.json`: `ok`, `not replayable`, `no parse function`, or
+the first error for the operation. The generated client doesn't compile on its own, because
+`openapi.json` names a Go type for a sandbox's `plan` (`x-go-type: SandboxPlan`) that Render's own Go
+SDK defines; `replay-go/render/extra.go` defines it as a string.
+
 ## Not covered yet
 
-- Go replay. oapi-codegen's `ParseXxxResponse` is in an `internal` package. The replay server makes
-  this possible through the public client instead.
-- Swift replay through render-swift (also possible now through the replay server).
-- Drivers that walk `/__replay/exchanges` with each generated client in CI.
+- Swift, Rust, Ruby and Kotlin drivers for `/__replay/exchanges`, like `replay-go`.
+- `replay_go.json` in `check.py`'s report, next to the Python SDK's result.
 - A scheduled GitHub Action. It would need the scoped key and the owner ID as secrets. Add it once
   a few manual runs show cleanup is reliable.
 - Write operations with no scenario: those that need a resource the harness won't create

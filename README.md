@@ -36,6 +36,7 @@ gets the same fixes. It's the shared input for:
 | `Scripts/check.sh` | Confirms `openapi.json` and each language variant are exactly what the scripts produce, and that the patches are idempotent. |
 | `Scripts/rust-check.sh` | Generates a Rust client from `openapi-rust.json` with progenitor and runs `cargo check` on it. |
 | `Scripts/ruby-check.sh` | Generates a Ruby client from `openapi-ruby.json` with openapi-generator, loads it, and decodes task and flow runs with each form of `input`. |
+| `Scripts/go-check.sh` | Generates a Go client from `openapi.json` with oapi-codegen, checks it has a parse function for every operation, and decodes recorded responses served by `conformance/replay_server.py` with it. |
 | `Scripts/kotlin-check.sh` | Generates a Kotlin client from `openapi-kotlin.json` with openapi-generator, compiles it, and checks that it decodes and serializes what `Scripts/kotlin-spec.py` changes. |
 | `conformance/` | Calls the live API and reports which patches are still needed, what's drifted, and what breaks the official SDK. See its README. |
 
@@ -149,7 +150,8 @@ Scripts/rust-check.sh
 ```
 
 CI also runs `Scripts/ruby-check.sh` and `Scripts/kotlin-check.sh`, which need only Docker; they pin
-the images they use. The Kotlin check's Gradle build downloads the client's dependencies from Maven
+the images they use. `Scripts/go-check.sh` needs Docker and Python 3, and pins its image,
+oapi-codegen and the client's Go modules. The Kotlin check's Gradle build downloads the client's dependencies from Maven
 Central.
 
 ## License

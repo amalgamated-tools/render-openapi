@@ -1,0 +1,6 @@
+# oapi-codegen's settings for the client replay-go decodes with. See Scripts/go-check.sh.
+package: render
+generate:
+  models: true
+  client: true
+output: render/render.gen.go
