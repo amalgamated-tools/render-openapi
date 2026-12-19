@@ -12180,6 +12180,9 @@
           "400": {
             "$ref": "#/components/responses/400TaskRunMetricsBadRequest"
           },
+          "404": {
+            "$ref": "#/components/responses/404NotFound"
+          },
           "429": {
             "$ref": "#/components/responses/429RateLimit"
           },
@@ -12341,6 +12344,9 @@
           },
           "400": {
             "$ref": "#/components/responses/400TaskRunMetricsBadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/404NotFound"
           },
           "429": {
             "$ref": "#/components/responses/429RateLimit"
@@ -16705,7 +16711,7 @@
                           }
                         }
                       },
-                      "description": "Services currently linked to this build source."
+                      "description": "Services currently linked to this build source, leaving out PR previews."
                     }
                   }
                 }
@@ -16919,7 +16925,7 @@
                                 }
                               }
                             },
-                            "description": "Services currently linked to this build source."
+                            "description": "Services currently linked to this build source, leaving out PR previews."
                           }
                         }
                       },
@@ -17103,7 +17109,7 @@
                           }
                         }
                       },
-                      "description": "Services currently linked to this build source."
+                      "description": "Services currently linked to this build source, leaving out PR previews."
                     }
                   }
                 }
@@ -17374,7 +17380,7 @@
                           }
                         }
                       },
-                      "description": "Services currently linked to this build source."
+                      "description": "Services currently linked to this build source, leaving out PR previews."
                     }
                   }
                 }
@@ -22678,7 +22684,7 @@
                   },
                   "plan": {
                     "x-go-type": "SandboxPlan",
-                    "description": "The compute plan for the sandbox. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
+                    "description": "The compute plan for the sandbox. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`, `16c-32g`, `32c-64g`, `32c-128g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
                     "type": "string"
                   },
                   "timeoutSeconds": {
@@ -22790,7 +22796,7 @@
                         },
                         "plan": {
                           "x-go-type": "SandboxPlan",
-                          "description": "The sandbox's compute plan. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
+                          "description": "The sandbox's compute plan. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`, `16c-32g`, `32c-64g`, `32c-128g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
                           "type": "string"
                         },
                         "networkPolicy": {
@@ -23395,7 +23401,7 @@
                         },
                         "plan": {
                           "x-go-type": "SandboxPlan",
-                          "description": "The sandbox's compute plan. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
+                          "description": "The sandbox's compute plan. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`, `16c-32g`, `32c-64g`, `32c-128g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
                           "type": "string"
                         },
                         "networkPolicy": {
@@ -24464,7 +24470,7 @@
                     },
                     "plan": {
                       "x-go-type": "SandboxPlan",
-                      "description": "The source sandbox's compute plan when the snapshot was captured. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
+                      "description": "The source sandbox's compute plan when the snapshot was captured. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`, `16c-32g`, `32c-64g`, `32c-128g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
                       "type": "string"
                     },
                     "requestedAt": {
@@ -26058,7 +26064,7 @@
       },
       "post": {
         "summary": "Create sandbox build",
-        "description": "Start converting an OCI container image into an image that sandboxes can use. New builds run asynchronously. Retrieve the build until its status is `succeeded` or `failed`. After it succeeds, provide its ID as `buildId` when creating a sandbox.\n\nIf the group already has a pending, running, or succeeded build for the same name and image digest, Render returns that build. Retrying a failed build starts a new build.\n",
+        "description": "Start converting an OCI container image into an image that sandboxes can use. New builds run asynchronously. Retrieve the build until its status is `succeeded` or `failed`. After it succeeds, provide its ID as `buildId` when creating a sandbox.\n\nRender preserves the source image's package repository configuration. If sandboxes created from a custom Debian or Ubuntu image will run `apt-get` under an `allow-list` network policy (which permits only HTTPS egress), configure `https://` apt sources in the source image.\n\nIf the group already has a pending, running, or succeeded build for the same name and image digest, Render returns that build. Retrying a failed build starts a new build.\n",
         "operationId": "create-sandbox-build",
         "tags": [
           "Sandboxes"
@@ -26697,7 +26703,7 @@
                     },
                     "plan": {
                       "x-go-type": "SandboxPlan",
-                      "description": "The source sandbox's compute plan when the snapshot was captured. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
+                      "description": "The source sandbox's compute plan when the snapshot was captured. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`, `16c-32g`, `32c-64g`, `32c-128g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
                       "type": "string"
                     },
                     "requestedAt": {
@@ -28107,6 +28113,83 @@
               "defaultVersionId": {
                 "type": "string",
                 "description": "ID of the workflow version that new task runs use by default. Omitted until a version has been registered."
+              }
+            }
+          },
+          "cursor": {
+            "$ref": "#/components/schemas/cursor"
+          }
+        }
+      },
+      "scheduleWithCursor": {
+        "type": "object",
+        "required": [
+          "schedule",
+          "cursor"
+        ],
+        "properties": {
+          "schedule": {
+            "type": "object",
+            "description": "A cron schedule that runs a task or flow with saved input.",
+            "required": [
+              "id",
+              "workflowId",
+              "taskName",
+              "name",
+              "cronExpression",
+              "input",
+              "createdAt",
+              "updatedAt"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "example": "sch-d0hp8fs9c44c73a6f1qg"
+              },
+              "workflowId": {
+                "type": "string",
+                "example": "wfl-d0hp8fs9c44c73a6f1qg"
+              },
+              "taskName": {
+                "type": "string",
+                "example": "nightly-ingest"
+              },
+              "name": {
+                "type": "string",
+                "example": "Nightly ingest"
+              },
+              "description": {
+                "type": "string"
+              },
+              "cronExpression": {
+                "type": "string",
+                "description": "A standard five-field cron expression: minute, hour, day of month, month, and day of week. Evaluated in UTC.",
+                "example": "23 1 * * *"
+              },
+              "input": {
+                "description": "Input data for a task. Can be either an array (for positional arguments) or an object (for named parameters)."
+              },
+              "nextRunAt": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the schedule next runs. Absent if it has no future run."
+              },
+              "lastDispatchError": {
+                "type": "string",
+                "description": "Why the schedule most recently failed to start a run."
+              },
+              "lastDispatchErrorAt": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the schedule most recently failed to start a run."
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time"
               }
             }
           },
@@ -31079,7 +31162,8 @@
           "logical_replication_unavailable",
           "replication_slot_limit_reached",
           "logical_replication_operation_in_progress",
-          "maintenance_in_progress"
+          "maintenance_in_progress",
+          "shared_filesystem_in_use"
         ],
         "x-enum-varnames": [
           "ErrorCodeInsufficientTokenScope",
@@ -31127,7 +31211,8 @@
           "ErrorCodeLogicalReplicationUnavailable",
           "ErrorCodeReplicationSlotLimitReached",
           "ErrorCodeLogicalReplicationOperationInProgress",
-          "ErrorCodeMaintenanceInProgress"
+          "ErrorCodeMaintenanceInProgress",
+          "ErrorCodeSharedFilesystemInUse"
         ],
         "x-enum-descriptions": [
           "The scoped API token does not satisfy the endpoint's minimum scope requirements.",
@@ -31175,7 +31260,8 @@
           "A logical replication request for a Postgres database that can't use logical replication; the message lists the reasons.",
           "A replication slot create on a Postgres database that already has as many slots as its plan allows.",
           "A logical replication change requested while a different one is running on the same Postgres database.",
-          "A change refused because a maintenance is running on the resource; retry after it finishes."
+          "A change refused because a maintenance is running on the resource; retry after it finishes.",
+          "A shared filesystem delete failed because the shared filesystem is currently mounted."
         ]
       },
       "pullRequestPreviewsEnabled": {
@@ -33218,7 +33304,7 @@
               },
               "plan": {
                 "x-go-type": "SandboxPlan",
-                "description": "The sandbox's compute plan. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
+                "description": "The sandbox's compute plan. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`, `16c-32g`, `32c-64g`, `32c-128g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
                 "type": "string"
               },
               "networkPolicy": {
@@ -33428,7 +33514,7 @@
               },
               "plan": {
                 "x-go-type": "SandboxPlan",
-                "description": "The source sandbox's compute plan when the snapshot was captured. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
+                "description": "The source sandbox's compute plan when the snapshot was captured. Known values: `starter`, `standard`, `pro`, `1c-2g`, `2c-4g`, `4c-8g`, `8c-16g`, `16c-32g`, `32c-64g`, `32c-128g`. The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.",
                 "type": "string"
               },
               "requestedAt": {
@@ -34358,7 +34444,7 @@
         }
       },
       "400TaskRunMetricsBadRequest": {
-        "description": "The request could not be understood by the server. The error body's\noptional `code` field identifies specific failures that clients can\nhandle machine-readably.\n\nError codes:\n- `multiple_regions`: the queried resources span more than one region\n",
+        "description": "The request could not be understood by the server. The error body's\noptional `code` field identifies specific failures that clients can\nhandle machine-readably.\n\nError codes:\n- `multiple_regions`: the queried resources span more than one region\n- `too_many_resources`: more than 500 resources were queried (`/metrics/task-runs-completed` only)\n",
         "content": {
           "application/json": {
             "schema": {
