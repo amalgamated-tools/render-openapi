@@ -256,7 +256,8 @@ field (`type`) is on the parent object, so the spec can't express this as it's s
   window starts mid-day, and hourly buckets over a week answer `500`. (2026-11)
 - **A workspace without a log or metrics stream** answers `404` on `GET /logs/streams/owner/{ownerId}`
   and `GET /metrics-stream/{ownerId}`. The spec allows this, but it means "none set", not an error.
-  (2026-12)
+  (2026-12) `DELETE /metrics-stream/{ownerId}` answers `204` all the same, not the `404` the spec
+  lists, so a `204` doesn't mean there was a stream to delete. (2026-12-26)
 - **`PUT /logs/streams/owner/{ownerId}` replaces the stream; it doesn't merge.** Only `preview` is
   required, but a `PUT` with just `preview` clears the endpoint (the response and a later read both
   have `endpoint: ""`). Send `endpoint` (and `token`, if the stream has one) with every update.

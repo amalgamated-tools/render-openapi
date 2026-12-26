@@ -85,6 +85,9 @@ def _metrics_stream(c, o):
     path = f"/metrics-stream/{o}"
     if not _unset(c, path, "a metrics stream"):
         return
+    # None is set, so this deletes nothing. The spec lists a 404 for it, but Render answers 204
+    # (2026-12-26). If it ever sends the 404, this records the body, which the spec doesn't declare.
+    c.request("delete", path)
     url = os.environ.get("RENDER_CONFORMANCE_METRICS_URL") or None
     # The spec makes the token optional, but Render refuses to create a stream without one
     # ("token is required when creating a metric stream"), so a receiver that ignores it gets a dummy.
