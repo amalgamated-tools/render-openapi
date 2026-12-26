@@ -6,8 +6,11 @@
 //
 // Usage: replay-go [-base http://127.0.0.1:8787] [-out replay_go.json] [-expect N]
 //
+//	replay-go -check-spec openapi.json
+//
 // It exits 1 if a response fails to decode, a request misses the recording, or (with -expect) the
-// number of operations decoded isn't N.
+// number of operations decoded isn't N. With -check-spec it replays nothing, and exits 1 unless every
+// operation in the spec has its own parse function.
 package main
 
 import (
@@ -18,6 +21,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,6 +37,7 @@ type exchange struct {
 	Template    string                     `json:"template"`
 	Path        string                     `json:"path"`
 	Query       map[string]json.RawMessage `json:"query"`
+	BodyKind    string                     `json:"bodyKind"`
 	Replayable  bool                       `json:"replayable"`
 }
 
@@ -46,6 +51,52 @@ func goName(operationID string) string {
 		}
 	}
 	return b.String()
+}
+
+// checkSpec confirms that goName leads each of the spec's operations to a parse function of its own,
+// and that no parse function is left over. It returns the number of operations.
+func checkSpec(path string) (int, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	var spec struct {
+		Paths map[string]map[string]json.RawMessage `json:"paths"`
+	}
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return 0, err
+	}
+	var problems []string
+	ids := map[string]string{} // Go name -> operationId
+	for _, item := range spec.Paths {
+		for _, member := range item {
+			var op struct {
+				OperationID string `json:"operationId"`
+			}
+			// A path's `parameters` is a list, not an operation.
+			if json.Unmarshal(member, &op) != nil || op.OperationID == "" {
+				continue
+			}
+			name := goName(op.OperationID)
+			if other, taken := ids[name]; taken {
+				problems = append(problems, fmt.Sprintf("%s and %s are both %s", other, op.OperationID, name))
+			}
+			ids[name] = op.OperationID
+			if _, ok := render.Parsers[name]; !ok {
+				problems = append(problems, fmt.Sprintf("%s has no Parse%sResponse", op.OperationID, name))
+			}
+		}
+	}
+	for name := range render.Parsers {
+		if _, ok := ids[name]; !ok {
+			problems = append(problems, fmt.Sprintf("Parse%sResponse matches no operationId", name))
+		}
+	}
+	if len(problems) > 0 {
+		sort.Strings(problems)
+		return 0, fmt.Errorf("the spec's operations and the parse functions don't match:\n  %s", strings.Join(problems, "\n  "))
+	}
+	return len(ids), nil
 }
 
 // queryValues turns a recorded query value into what a client sends, the way the replay server
@@ -94,6 +145,22 @@ func getJSON(client *http.Client, u string, dest any) error {
 	return json.NewDecoder(resp.Body).Decode(dest)
 }
 
+// checkDecoded reports a body that the parse function left undecoded. It returns no error for a
+// status or content type the spec doesn't declare; it only leaves the response's JSON<status> field
+// unset, or has no such field.
+func checkDecoded(parsed any, resp *http.Response, bodyKind string) error {
+	field := reflect.ValueOf(parsed).Elem().FieldByName(fmt.Sprintf("JSON%d", resp.StatusCode))
+	switch {
+	case bodyKind == "json" && !field.IsValid():
+		return fmt.Errorf("not decoded: the spec declares no JSON body for status %d", resp.StatusCode)
+	case bodyKind == "json" && field.IsNil():
+		return fmt.Errorf("not decoded: a JSON body served as %q", resp.Header.Get("Content-Type"))
+	case bodyKind == "empty" && field.IsValid() && field.IsNil():
+		return fmt.Errorf("the spec declares a JSON body for status %d, but it was empty", resp.StatusCode)
+	}
+	return nil
+}
+
 // replay requests one exchange, pinned by index, and decodes the response with the operation's
 // generated parse function.
 func replay(client *http.Client, base string, ex exchange, parse render.Parser) error {
@@ -125,14 +192,38 @@ func replay(client *http.Client, base string, ex exchange, parse render.Parser) 
 		body, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("the replay server had no match: %s", strings.TrimSpace(string(body)))
 	}
-	return parse(resp)
+	parsed, err := parse(resp)
+	if err != nil {
+		return err
+	}
+	return checkDecoded(parsed, resp, ex.BodyKind)
 }
+
+// What replay_go.json says of an operation that didn't fail. When its exchanges differ, the one
+// listed last here wins.
+const (
+	notReplayable = "not replayable"
+	rawBody       = "raw body only" // an event stream: the generated client has no type for its events
+	decodedOK     = "ok"
+)
+
+var rank = map[string]int{"": 0, notReplayable: 1, rawBody: 2, decodedOK: 3}
 
 func main() {
 	base := flag.String("base", "http://127.0.0.1:8787", "the replay server, without /v1")
 	out := flag.String("out", "", "write the per-operation results here as JSON")
 	expect := flag.Int("expect", -1, "fail unless exactly this many operations decode")
+	spec := flag.String("check-spec", "", "only check that every operation in this spec has a parse function")
 	flag.Parse()
+	if *spec != "" {
+		n, err := checkSpec(*spec)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("all %d operations have a parse function\n", n)
+		return
+	}
 	*base = strings.TrimRight(*base, "/")
 	client := &http.Client{}
 
@@ -142,32 +233,35 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Keyed like replay_python.json, so check.py can read both. The first failure per operation is kept.
+	// Keyed like replay_python.json, so check.py can read both. The first failure per operation is
+	// kept, but its later exchanges are still replayed, so their misses show up.
 	results := map[string]string{}
+	replayed := 0
 	for _, ex := range index {
 		if ex.Template == "" {
 			continue
 		}
-		key := strings.ToUpper(ex.Method) + " " + ex.Template
-		if r, seen := results[key]; seen && r != "ok" && r != "not replayable" {
-			continue
-		}
-		if !ex.Replayable {
-			if _, seen := results[key]; !seen {
-				results[key] = "not replayable"
+		result := notReplayable
+		if ex.Replayable {
+			parse, ok := render.Parsers[goName(ex.OperationID)]
+			if !ok {
+				result = "no parse function"
+			} else {
+				replayed++
+				if err := replay(client, *base, ex, parse); err != nil {
+					result = fmt.Sprintf("exchange %d: %v", ex.Index, err)
+				} else if ex.BodyKind == "events" {
+					result = rawBody
+				} else {
+					result = decodedOK
+				}
 			}
-			continue
 		}
-		parse, ok := render.Parsers[goName(ex.OperationID)]
-		if !ok {
-			results[key] = "no parse function"
-			continue
+		key := strings.ToUpper(ex.Method) + " " + ex.Template
+		old, oldFine := rank[results[key]]
+		if now, fine := rank[result]; oldFine && (!fine || now > old) {
+			results[key] = result
 		}
-		if err := replay(client, *base, ex, parse); err != nil {
-			results[key] = fmt.Sprintf("exchange %d: %v", ex.Index, err)
-			continue
-		}
-		results[key] = "ok"
 	}
 
 	var misses []json.RawMessage
@@ -185,20 +279,22 @@ func main() {
 	}
 
 	keys := make([]string, 0, len(results))
-	decoded, skipped := 0, 0
+	decoded, raw, skipped := 0, 0, 0
 	for k, v := range results {
 		switch v {
-		case "ok":
+		case decodedOK:
 			decoded++
-		case "not replayable":
+		case rawBody:
+			raw++
+		case notReplayable:
 			skipped++
 		default:
 			keys = append(keys, k)
 		}
 	}
 	sort.Strings(keys)
-	fmt.Printf("%d operations: %d decoded, %d failed, %d not replayable\n",
-		len(results), decoded, len(keys), skipped)
+	fmt.Printf("%d exchanges replayed, %d operations: %d decoded, %d failed, %d raw body only, %d not replayable\n",
+		replayed, len(results), decoded, len(keys), raw, skipped)
 	for _, k := range keys {
 		fmt.Printf("  %s: %s\n", k, results[k])
 	}

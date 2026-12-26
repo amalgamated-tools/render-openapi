@@ -304,15 +304,18 @@ What keeps it from drifting:
 `replay-go/` walks `/__replay/exchanges` and decodes each replayable exchange (pinned with
 `X-Replay-Exchange`) with the parse function oapi-codegen generates from `openapi.json`.
 `Scripts/go-check.sh` generates the client, builds the driver and runs it. In CI it replays the
-fixtures in `replay-go/testdata`: everything in `good` must decode, and the one exchange in `bad`
-must not, so a driver that stops really decoding fails too. To replay a conformance run instead:
+fixtures in `replay-go/testdata`: everything in `good` must decode, and `bad` must fail exactly as its
+`expected.txt` says, so a driver that stops really decoding fails too. To replay a conformance run instead:
 
 ```sh
 Scripts/go-check.sh conformance/out/<run-id>   # also writes replay_go.json into the run
 ```
 
-`replay_go.json` is keyed like `replay_python.json`: `ok`, `not replayable`, `no parse function`, or
-the first error for the operation. The generated client doesn't compile on its own, because
+`replay_go.json` is keyed like `replay_python.json`: `ok`, `raw body only` (an event stream, which the
+generated client doesn't decode), `not replayable`, `no parse function`, or the first error for the
+operation. The parse functions return no error for a JSON body whose status or content type the spec
+doesn't declare, so the driver checks that the body reached a typed field and fails if it didn't. An
+empty body with an undeclared status isn't caught. The generated client doesn't compile on its own, because
 `openapi.json` names a Go type for a sandbox's `plan` (`x-go-type: SandboxPlan`) that Render's own Go
 SDK defines; `replay-go/render/extra.go` defines it as a string.
 
