@@ -1,0 +1,3 @@
+6 exchanges replayed, 7 operations: 5 decoded, 0 failed, 2 skipped
+  GET /logs/subscribe: not replayable
+  GET /task-runs/events: not in openapi-rust.json

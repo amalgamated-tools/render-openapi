@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write replay.rs, a module of response decoders for the Rust client progenitor generates.
 
-Usage: conformance/replay-rust/gen_replay.py <client/src/lib.rs> <openapi-rust.json> <replay.rs>
+Usage: conformance/replay-rust/gen_replay.py <client/src/lib.rs> <openapi.json> <openapi-rust.json> <replay.rs>
 
 progenitor doesn't generate standalone parse functions, only one typed method per operation that
 sends the request and then decodes the response in a `match response.status().as_u16() { ... }`
@@ -10,13 +10,17 @@ block. This copies each of those blocks unchanged into a free function that take
 would. `decode(operation_id, response)` dispatches on the operationId as written in the spec.
 
 It fails if a method doesn't have that shape, or if the methods and the spec's operations differ,
-so a progenitor change that breaks the copying is caught rather than silently skipped.
+so a progenitor change that breaks the copying is caught rather than silently skipped. It also fails if
+openapi-rust.json lacks an operation of openapi.json that Scripts/rust-spec.py doesn't drop on purpose.
 """
 import json
 import re
+import runpy
 import sys
+from pathlib import Path
 
-METHODS = ("get", "put", "post", "delete", "patch", "head", "options", "trace")
+# operations(spec) and unsupported(op), so what counts as dropped on purpose is decided in one place.
+RUST_SPEC = runpy.run_path(str(Path(__file__).resolve().parents[2] / "Scripts" / "rust-spec.py"))
 
 METHOD = re.compile(r"\n    pub async fn (\w+)\b")
 # The return type, from `) -> ` to the `{` that opens the body (on its own line if rustfmt wrapped it).
@@ -44,15 +48,15 @@ def match_block(src, start):
     raise ValueError("unbalanced match block")
 
 
-def main(lib_rs, spec_path, out_path):
+def main(lib_rs, full_spec_path, spec_path, out_path):
     src = open(lib_rs).read()
     spec = json.load(open(spec_path))
-    ids = [
-        op["operationId"]
-        for item in spec["paths"].values()
-        for method, op in item.items()
-        if method in METHODS and isinstance(op, dict) and "operationId" in op
-    ]
+    ids = [op["operationId"] for _, _, op in RUST_SPEC["operations"](spec)]
+    full = [op for _, _, op in RUST_SPEC["operations"](json.load(open(full_spec_path)))]
+    excluded = [op["operationId"] for op in full if RUST_SPEC["unsupported"](op)]
+    differ = sorted({op["operationId"] for op in full} ^ {*ids, *excluded})
+    if differ:
+        sys.exit(f"openapi-rust.json and what rust-spec.py keeps of openapi.json differ in: {differ}")
 
     decoders = {}
     sigs = list(METHOD.finditer(src))
@@ -105,6 +109,11 @@ def main(lib_rs, spec_path, out_path):
         *(f"    {json.dumps(i)}," for i in ids),
         "];",
         "",
+        "/// The operationIds that Scripts/rust-spec.py leaves out of openapi-rust.json on purpose.",
+        "pub const EXCLUDED: &[&str] = &[",
+        *(f"    {json.dumps(i)}," for i in excluded),
+        "];",
+        "",
         "/// Decodes a response as the operation's generated method would, or None for an operationId",
         "/// that isn't in openapi-rust.json.",
         "pub async fn decode(operation_id: &str, response: reqwest::Response) -> Option<Result<Decoded, String>> {",
@@ -121,6 +130,6 @@ def main(lib_rs, spec_path, out_path):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
+    if len(sys.argv) != 5:
         sys.exit(__doc__.splitlines()[2])
     main(*sys.argv[1:])

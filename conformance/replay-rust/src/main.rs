@@ -8,8 +8,8 @@
 //!
 //! It exits 1 if a response fails to decode (including a status the spec doesn't declare), a
 //! request misses the recording, or (with --expect) the number of operations decoded isn't N.
-//! Operations that openapi-rust.json leaves out (see Scripts/rust-spec.py) are reported as
-//! `not in openapi-rust.json` and don't fail it.
+//! Operations that Scripts/rust-spec.py leaves out of openapi-rust.json on purpose are reported as
+//! `not in openapi-rust.json` and don't fail it; any other operation without a decoder does.
 
 use std::collections::BTreeMap;
 use std::process::exit;
@@ -119,29 +119,34 @@ async fn main() {
         exit(1)
     });
 
-    // Keyed like replay_python.json and replay_go.json. The first failure per operation is kept.
+    // Keyed like replay_python.json and replay_go.json. The first failure per operation is
+    // kept, but its later exchanges are still replayed, so their misses show up.
     let mut results: BTreeMap<String, String> = BTreeMap::new();
+    let mut replayed = 0;
     for ex in &index {
         let Some(template) = &ex.template else { continue };
         let key = format!("{} {template}", ex.method.to_uppercase());
-        if let Some(r) = results.get(&key) {
-            if r != "ok" && !SKIPPED.contains(&r.as_str()) {
-                continue;
-            }
-        }
         let op = ex.operation_id.as_deref().unwrap_or("");
         let verdict = if !ex.replayable {
             "not replayable".to_string()
-        } else if !replay::OPERATIONS.contains(&op) {
+        } else if replay::EXCLUDED.contains(&op) {
             "not in openapi-rust.json".to_string()
+        } else if !replay::OPERATIONS.contains(&op) {
+            format!("exchange {}: no decoder for operationId {op:?}", ex.index)
         } else {
+            replayed += 1;
             match replay_one(&client, &base, ex, op).await {
                 Ok(()) => "ok".to_string(),
                 Err(e) => format!("exchange {}: {e}", ex.index),
             }
         };
-        // A skip never overwrites a result the operation already has.
-        if !(SKIPPED.contains(&verdict.as_str()) && results.contains_key(&key)) {
+        // A failure is never overwritten, and a skip never overwrites a result.
+        let skip = |r: &str| SKIPPED.contains(&r);
+        let replace = match results.get(&key) {
+            None => true,
+            Some(old) => (old == "ok" || skip(old)) && !skip(&verdict),
+        };
+        if replace {
             results.insert(key, verdict);
         }
     }
@@ -163,7 +168,7 @@ async fn main() {
     let skipped = results.values().filter(|v| SKIPPED.contains(&v.as_str())).count();
     let failed: Vec<_> = results.iter().filter(|(_, v)| *v != "ok" && !SKIPPED.contains(&v.as_str())).collect();
     println!(
-        "{} operations: {decoded} decoded, {} failed, {skipped} skipped",
+        "{replayed} exchanges replayed, {} operations: {decoded} decoded, {} failed, {skipped} skipped",
         results.len(),
         failed.len()
     );
