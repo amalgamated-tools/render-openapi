@@ -12,6 +12,8 @@ Since this snapshot, the spec Render published on 2026-12-14 fixed the `GET /env
 `GET /metrics/bandwidth-sources` shapes, the snapshot list's status and the
 `GET /metrics/filters/path` parameters. `envelope-env-groups.py` and `disk-quirks.py`, named
 below, have been removed; `api-accommodations.md` has the details.
+The spec published on 2026-12-15 fixed the status codes listed under
+[Wrong status codes](#wrong-status-codes).
 
 ## The runs
 
@@ -148,7 +150,7 @@ Python SDK decodes both "successfully" into an empty result, so the caller silen
 | `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | Throwaway workspace |
 | `PUT /services/{id}/secret-files/{name}` | `201` | `200` | Throwaway workspace |
 | `POST /services/{id}/cache/purge` | `202` | `200`, empty body | Throwaway workspace |
-| `POST /postgres/{id}/credentials` | `202` | `201`, body `{}` | Throwaway workspace. The spec now says `201`; `response-bodies.py` declares the body |
+| `POST /postgres/{id}/credentials` | `202` at the time, now `201` | `201`, body `{}` | Throwaway workspace. `response-bodies.py` declares the body |
 | `PUT /build-sources/{id}/secret-files/{name}` | `201` | `200` | Throwaway workspace |
 | `DELETE /build-sources/{id}` while a service is connected | not declared | `409` | Throwaway workspace |
 | `DELETE /environments/{id}` on a project's last environment | a 4xx, or success | `500 internal server error` | Throwaway workspace, both runs |

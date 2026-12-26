@@ -42,8 +42,8 @@ including problems not found yet.
    absent, and don't fail on unknown keys.
 2. **Treat response enums as open.** Map unknown values to an "unknown, here's the raw string" case
    instead of failing. Keep the closed enum for request bodies, where it helps callers.
-3. **Accept any 2xx as success** for writes whose body you don't need. Several operations
-   return a different 2xx from the one documented (section E).
+3. **Accept any 2xx as success** for writes whose body you don't need. The spec
+   listed the wrong 2xx for several operations until 2026-12-15 (section E).
 4. **Send integers as integers.** Several query parameters typed `number` are parsed as integers,
    so `60.0` is rejected where `60` works.
 5. **Parse timestamps with up to 6 fractional digits.** Every `createdAt`/`updatedAt` has microsecond
@@ -162,25 +162,27 @@ error handling the spec documents for that operation.
 
 | Operation | Spec | API | Live | Fix |
 |---|---|---|---|---|
-| `PUT /services/{id}/secret-files/{name}` | `201` | `200` | 2026-12-13: still `200` | **Client code**: accept any 2xx |
-| `PUT /build-sources/{id}/secret-files/{name}` | `201` | `200`, like the service endpoint | 2026-12-13 | **Client code**: accept any 2xx |
-| `DELETE /build-sources/{id}` while a service is connected | not documented (`204`, `400`, `401`, `403`, `404`, `429`, `500`) | `409` "cannot delete build source while 1 service(s) are still connected; disconnect them first" | 2026-12-13 | **Client code**: delete or disconnect the services first, or handle a `409` |
-| `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | 2026-12-13: still `200` | **Client code**: accept any 2xx |
-| `POST /services/{id}/cache/purge` | `202` | `200`, empty body | 2026-12-13 | **Client code**: accept any 2xx |
-| `POST /services/{id}/preview` | `200` | `201`, with the new preview's `deployId` and `service` | 2026-12-13 | **Client code**: accept any 2xx |
-| `DELETE /postgres/{id}/credentials/{username}` | `200` | `204`, empty body | 2026-12-13 | **Client code**: accept any 2xx |
-| `GET /services/{id}/routes`, `GET /services/{id}/headers` on a service that isn't a static site | `406` | `400` "invalid service type. Only static sites have routes" | 2026-08 | **Client code**: routes and headers exist only on static sites |
-| `DELETE /environments/{id}` on a project's last environment | a refusal should be a `4xx` | `500 internal server error`. Deleting the project afterwards works and removes the environment. | 2026-12-13 | **Client code**: delete the project instead of its last environment |
-| Most operations, with a key that lacks access | `403` not documented on most operations (e.g. `GET /build-sources`, the Postgres `connection-info`, `credentials`, `export` and `query/*` endpoints) | `403` | 2026-12-13 | **Client code**: treat `403` as a permissions error on any operation |
-| `GET /metrics-stream/{ownerId}`, `PUT /metrics-stream/{ownerId}`, `DELETE /metrics-stream/{ownerId}`, `GET /metrics/cpu`, `GET /metrics/cpu-limit`, `GET /metrics/cpu-target`, `GET /metrics/memory`, `GET /metrics/memory-limit`, `GET /metrics/memory-target`, `GET /metrics/http-requests`, `GET /metrics/http-latency`, `GET /metrics/bandwidth`, `GET /metrics/bandwidth-sources`, `GET /metrics/disk-usage`, `GET /metrics/disk-capacity`, `GET /metrics/instance-count`, `GET /metrics/active-connections`, `GET /metrics/postgres-load`, `GET /metrics/replication-lag`, `GET /metrics/postgres-replication-slot-lag`, `GET /metrics/postgres-replication-slot-retained-wal`, `GET /metrics/postgres-replication-slot-active`, `GET /metrics/postgres-database-size`, `GET /metrics/postgres-transaction-id-exhaustion`, `GET /metrics/postgres-transaction-id-exhaustion-limit`, `GET /metrics/filters/application`, `GET /metrics/filters/http`, `GET /metrics/filters/path`, `GET /metrics/task-runs-queued`, `GET /metrics/task-runs-completed` | `429` not documented on these 30 operations, the metrics, metrics filter and metrics stream endpoints; every other operation documents it | `429` when rate-limited | 2026-12-13: `GET /metrics/memory-limit`, once, during a read-only crawl; the retry got `200` | **Client code**: treat `429` as rate limiting on any operation, wait and retry |
-| `GET /metrics/filters/path` | `200`, `400`, `404`, `500` | `503` "failed to query loki: log retrieval is currently unavailable" | 2026-12-15: once during a read-only crawl, on one service; the next service got `200` | **Client code**: treat `503` as temporary on any operation, and retry |
-| `GET /services/{id}/instances` on a cron job | not documented (`200`, `401`, `404`, `429`, `500`, `503`) | `400` "cannot list instances for cronjobs" | 2026-12-12 | **Client code**: don't list instances for cron jobs, or handle a `400` |
+| 40 operations, with a key that lacks access: every metrics and metrics filter endpoint, `GET /metrics-stream/{ownerId}`, the maintenance endpoints, `GET /users`, `GET /owners`, `GET /owners/{ownerId}`, `GET /registrycredentials`, `POST /registrycredentials`, `GET /services/{id}/events`, and linking or unlinking a build source's env group | `403` not documented. Until 2026-12-15 most other operations lacked it too | `403` | 2026-12-13, on operations that now document it; not seen on these 40 | **Client code**: treat `403` as a permissions error on any operation |
+
+Since fixed in the spec (published 2026-12-15). The spec now documents what the API sends:
+
+| Operation | Spec used to say | Now documented |
+|---|---|---|
+| `PUT /services/{id}/secret-files/{name}`, `PUT /build-sources/{id}/secret-files/{name}` | `201` | `200` |
+| `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` |
+| `POST /services/{id}/cache/purge` | `202` | `200`, empty body |
+| `POST /services/{id}/preview` | `200` | `201` |
+| `POST /postgres/{id}/credentials` | `202` | `201`. Its `{}` body is still undeclared (section D) |
+| `DELETE /postgres/{id}/credentials/{username}` | `200` | `204`, empty body |
+| `DELETE /build-sources/{id}` while a service is connected | nothing | `409`. Delete or disconnect the services first |
+| `DELETE /environments/{id}` on a project's last environment | nothing | `409`. The API used to send a `500`; on 2026-12-17 it sent `409` "project contains only this environment". Delete the project instead |
+| `GET /services/{id}/routes`, `GET /services/{id}/headers` on a service that isn't a static site | `406` | `400` |
+| `GET /services/{id}/instances` on a cron job | nothing | `400` |
+| The 30 metrics, metrics filter and metrics stream operations, when rate-limited | nothing | `429`. Wait and retry |
+| `GET /metrics/filters/path` when log retrieval is unavailable | nothing | `503`. Temporary, so retry |
 
 Since fixed in the spec (published 2026-12-14): `GET /disks/{diskId}/snapshots` was documented as
 `201`. It's now `200`, which is what the API sends, so `disk-quirks.py` was removed.
-
-Since fixed in the spec: `POST /postgres/{id}/credentials` used to be documented as `202`; the spec now
-says `201`, which is what the API sends.
 
 Since fixed in the spec: `POST /environments/{id}/resources` used to be documented as `200` while
 the API sent `201`; the spec now says `201`. `POST /services/{id}/deploys` documents both of its
