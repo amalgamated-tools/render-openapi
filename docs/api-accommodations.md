@@ -162,7 +162,7 @@ error handling the spec documents for that operation.
 
 | Operation | Spec | API | Live | Fix |
 |---|---|---|---|---|
-| 40 operations, with a key that lacks access: every metrics and metrics filter endpoint, `GET /metrics-stream/{ownerId}`, the maintenance endpoints, `GET /users`, `GET /owners`, `GET /owners/{ownerId}`, `GET /registrycredentials`, `POST /registrycredentials`, `GET /services/{id}/events`, and linking or unlinking a build source's env group | `403` not documented. Until 2026-12-15 most other operations lacked it too | `403` | 2026-12-13, on operations that now document it; not seen on these 40 | **Client code**: treat `403` as a permissions error on any operation |
+| 40 operations, with a key that lacks access | `403` not documented on every metrics and metrics filter endpoint, `GET /metrics-stream/{ownerId}`, the maintenance endpoints, `GET /users`, `GET /owners`, `GET /owners/{ownerId}`, `GET /registrycredentials`, `POST /registrycredentials`, `GET /services/{id}/events`, and linking or unlinking a build source's env group. Until 2026-12-15 most other operations lacked it too | `403` | 2026-12-13, on operations that now document it; not seen on these 40 | **Client code**: treat `403` as a permissions error on any operation |
 
 Since fixed in the spec (published 2026-12-15). The spec now documents what the API sends:
 

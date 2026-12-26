@@ -1434,11 +1434,18 @@ def test_only_rate_limits_are_not_a_key_refusal():
     assert check.classify([_limited(429)], [], set(), []) != "refused by the key"
 
 
-def test_the_metrics_endpoints_document_an_undeclared_429():
+def test_a_status_the_spec_now_declares_is_no_longer_a_documented_quirk():
+    """Render's spec declares 429 on the metrics endpoints since 2026-12-15, so losing it again is drift."""
     quirks = check.documented_ops()
-    assert ("429", "status") in quirks["GET /metrics/memory-limit"]
-    assert ("429", "status") in quirks["DELETE /metrics-stream/{}"]
-    assert ("429", "status") not in quirks.get("GET /services", set())
+    assert ("400", "status") in quirks["GET /logs"]  # rows are still being read
+    assert ("429", "status") not in quirks.get("GET /metrics/memory-limit", set())
+    assert ("429", "status") not in quirks.get("DELETE /metrics-stream/{}", set())
+
+
+def test_the_general_403_row_excuses_no_operation():
+    """A refusal is judged by classify(). If the row named operations in its first column, an
+    undeclared 403 on them would pass as known."""
+    assert not [op for op, q in check.documented_ops().items() if ("403", "status") in q]
 
 
 def test_sweep_refuses_run_id_with_delete_unledgered(monkeypatch, capsys):
