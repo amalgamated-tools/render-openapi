@@ -55,6 +55,8 @@ class StreamsRender:
             self.streams[path] = merged
             return httpx.Response(200, json={k: v for k, v in merged.items() if k != "token"})
         if m == "DELETE":
+            if path not in self.streams:
+                return httpx.Response(204)  # as Render does with no stream set
             if self.raise_on_delete:
                 raise httpx.ConnectError("connection reset")
             if self.fail_delete:
@@ -112,7 +114,8 @@ def test_metrics_stream_goes_to_the_receiver_and_is_deleted_before_the_scenario_
     fake = StreamsRender()
     c = sclient(fake)
     workspace._metrics_stream(c, OWN)
-    assert fake.writes(METRICS) == [("PUT", {"provider": "CUSTOM", "url": METRICS_URL, "token": "conformance"}),
+    assert fake.writes(METRICS) == [("DELETE", None),  # with none set
+                                    ("PUT", {"provider": "CUSTOM", "url": METRICS_URL, "token": "conformance"}),
                                     ("DELETE", None)]
     assert METRICS not in fake.streams
     assert c.teardown == {}
@@ -128,14 +131,15 @@ def test_the_metrics_token_comes_from_the_environment(sclient, receivers, monkey
     monkeypatch.setenv("RENDER_CONFORMANCE_METRICS_TOKEN", "receiver-token")
     fake = StreamsRender()
     workspace._metrics_stream(sclient(fake), OWN)
-    assert fake.writes(METRICS)[0][1]["token"] == "receiver-token"
+    assert fake.writes(METRICS)[1][1]["token"] == "receiver-token"
 
 
 def test_a_metrics_token_is_never_sent_with_the_placeholder_url(sclient, no_receivers, monkeypatch):
     monkeypatch.setenv("RENDER_CONFORMANCE_METRICS_TOKEN", "receiver-token")
     fake = StreamsRender(reachable=())
     workspace._metrics_stream(sclient(fake), OWN)
-    assert fake.writes(METRICS) == [("PUT", {"provider": "CUSTOM", "url": workspace.PLACEHOLDER_METRICS_URL,
+    assert fake.writes(METRICS) == [("DELETE", None),
+                                    ("PUT", {"provider": "CUSTOM", "url": workspace.PLACEHOLDER_METRICS_URL,
                                              "token": "conformance"})]
 
 
@@ -146,7 +150,8 @@ def test_without_receivers_the_placeholders_are_sent_and_refused(sclient, no_rec
     workspace._metrics_stream(c, OWN)
     assert fake.writes(LOGS) == [("PUT", {"endpoint": workspace.PLACEHOLDER_LOG_ENDPOINT, "token": "conformance",
                                           "preview": "drop"})]
-    assert fake.writes(METRICS) == [("PUT", {"provider": "CUSTOM", "url": workspace.PLACEHOLDER_METRICS_URL,
+    assert fake.writes(METRICS) == [("DELETE", None),
+                                    ("PUT", {"provider": "CUSTOM", "url": workspace.PLACEHOLDER_METRICS_URL,
                                              "token": "conformance"})]
     assert fake.streams == {}
 
