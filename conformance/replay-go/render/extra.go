@@ -8,5 +8,6 @@ import "net/http"
 // enum (known plans or any string), so a string is the faithful Go type.
 type SandboxPlan = string
 
-// Parser decodes one operation's response with its generated Parse<Operation>Response function.
-type Parser func(*http.Response) error
+// Parser decodes one operation's response with its generated Parse<Operation>Response function, and
+// returns the *<Operation>Response it gives.
+type Parser func(*http.Response) (any, error)

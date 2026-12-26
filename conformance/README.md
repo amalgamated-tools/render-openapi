@@ -304,15 +304,18 @@ What keeps it from drifting:
 `replay-go/` walks `/__replay/exchanges` and decodes each replayable exchange (pinned with
 `X-Replay-Exchange`) with the parse function oapi-codegen generates from `openapi.json`.
 `Scripts/go-check.sh` generates the client, builds the driver and runs it. In CI it replays the
-fixtures in `replay-testdata`: everything in `good` must decode, and the one exchange in `bad`
-must not, so a driver that stops really decoding fails too. To replay a conformance run instead:
+fixtures in `replay-testdata`: everything in `good` must decode, and `bad` must fail, each exactly as its
+`expected-go.txt` says, so a driver that stops really decoding fails too. To replay a conformance run instead:
 
 ```sh
 Scripts/go-check.sh conformance/out/<run-id>   # also writes replay_go.json into the run
 ```
 
-`replay_go.json` is keyed like `replay_python.json`: `ok`, `not replayable`, `no parse function`, or
-the first error for the operation. The generated client doesn't compile on its own, because
+`replay_go.json` is keyed like `replay_python.json`: `ok`, `raw body only` (an event stream, which the
+generated client doesn't decode), `not replayable`, `no parse function`, or the first error for the
+operation. The parse functions return no error for a JSON body whose status or content type the spec
+doesn't declare, so the driver checks that the body reached a typed field and fails if it didn't. An
+empty body with an undeclared status isn't caught. The generated client doesn't compile on its own, because
 `openapi.json` names a Go type for a sandbox's `plan` (`x-go-type: SandboxPlan`) that Render's own Go
 SDK defines; `replay-go/render/extra.go` defines it as a string.
 
@@ -324,15 +327,19 @@ and then decodes the response in a `match` on the status code. `replay-rust/gen_
 each of those `match` blocks unchanged into a decoder that takes a response, so a replayed response
 decodes exactly as the method would decode it; it fails if a method doesn't have that shape.
 `Scripts/rust-check.sh` generates the client and the decoders, builds the driver (its dependencies
-are locked in `replay-rust/Cargo.lock`) and replays the same fixtures as the Go check:
+are locked in `replay-rust/Cargo.lock`) and replays the same fixtures as the Go check, comparing the
+output with each one's `expected-rust.txt`:
 
 ```sh
 Scripts/rust-check.sh conformance/out/<run-id>   # also writes replay_rust.json into the run
 ```
 
-A status the spec doesn't declare for the operation counts as a failure. The three operations
-`openapi-rust.json` leaves out (the multipart upload, the event stream and the WebSocket; see
-`Scripts/rust-spec.py`) are reported as `not in openapi-rust.json` and don't fail the check.
+A status the spec doesn't declare for the operation counts as a failure. A JSON body served with
+another content type doesn't, because progenitor's methods don't look at the content type. The three
+operations `Scripts/rust-spec.py` drops on purpose (the multipart upload, the event stream and the
+WebSocket) are reported as `not in openapi-rust.json` and don't fail the check. Any other operation
+without a decoder does: `gen_replay.py` fails if `openapi-rust.json` lacks an operation that
+`rust-spec.py` wouldn't drop, and the driver fails on an operationId it doesn't know.
 
 ## Not covered yet
 

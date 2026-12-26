@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Generates a Go client from openapi.json with oapi-codegen, builds conformance/replay-go against
 # it, and replays recordings through conformance/replay_server.py: every replayable response in
-# conformance/replay-testdata/good must decode, and the one in replay-testdata/bad must not. So a spec
-# change that breaks the Go client fails here, and so does a driver that stops really decoding.
+# conformance/replay-testdata/good must decode, and replay-testdata/bad must fail exactly as its
+# expected-go.txt says. So a spec change that breaks the Go client fails here, and so does a driver that
+# stops really decoding.
 #
 # Usage: Scripts/go-check.sh [recording folder]
 # With a folder (a conformance run, conformance/out/<run-id>), it replays that instead of the
@@ -24,18 +25,19 @@ OAPI_CODEGEN=github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0
 work=$(mktemp -d)
 pids=()
 cleanup() {
-  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true; done
   rm -rf "$work"
 }
 trap cleanup EXIT
 
 # The module is copied so the generated files never land in the checkout. Run as the calling user
-# with caches in the scratch folder, so everything can be removed afterwards.
+# with caches in the scratch folder, so everything can be removed afterwards; -modcacherw because Go
+# otherwise makes the module cache read-only, and rm can't empty its folders.
 cp -R conformance/replay-go "$work/mod"
 cp openapi.json "$work/openapi.json"
 go_run() {
   docker run --rm --user "$(id -u):$(id -g)" --network host \
-    -e HOME=/work -e GOPATH=/work/gopath -e GOCACHE=/work/gocache -e GOFLAGS=-mod=readonly -e GOTOOLCHAIN=local \
+    -e HOME=/work -e GOPATH=/work/gopath -e GOCACHE=/work/gocache -e GOFLAGS="-mod=readonly -modcacherw" -e GOTOOLCHAIN=local \
     -v "$work:/work" -w /work/mod "$GO_IMAGE" "$@"
 }
 
@@ -54,30 +56,25 @@ fi
   grep -o '^func Parse[A-Za-z0-9]*Response(rsp' "$work/mod/render/render.gen.go" \
     | sed 's/^func Parse\(.*\)Response(rsp$/\1/' \
     | while read -r op; do
-        printf '\t"%s": func(r *http.Response) error { _, err := Parse%sResponse(r); return err },\n' "$op" "$op"
+        printf '\t"%s": func(r *http.Response) (any, error) { return Parse%sResponse(r) },\n' "$op" "$op"
       done
   printf '}\n'
 } >"$work/mod/render/parsers.gen.go"
-
-ops=$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print(sum(1 for p in s["paths"].values() for o in p.values() if isinstance(o, dict) and "operationId" in o))' openapi.json)
-parsers=$(grep -c '^	"' "$work/mod/render/parsers.gen.go")
-if [ "$parsers" != "$ops" ]; then
-  echo "openapi.json has $ops operations, but the Go client has $parsers parse functions." >&2
-  exit 1
-fi
 
 # The checked-in files must be gofmt-formatted; the generated table is formatted here.
 go_run sh -c 'gofmt -w render/parsers.gen.go && gofmt -l main.go render/extra.go | sed "s/^/not gofmt-formatted: /" | grep . && exit 1
   go vet ./... && go build -o /work/replay-go .'
 
-# Serves a recording on a free port and prints its base URL.
+# Serves a recording on a free port and sets server_url to its base URL. Don't call it in $(...): the
+# subshell would keep the server's PID from cleanup.
 start_server() {
-  local log=$work/server-$RANDOM.log
+  local log=$work/server-$RANDOM.log url
+  : >"$log"
   python3 conformance/replay_server.py "$1" --port 0 >"$log" 2>&1 &
   pids+=($!)
   for _ in $(seq 50); do
     if url=$(grep -o 'http://[^ ]*/v1' "$log"); then
-      echo "${url%/v1}"
+      server_url=${url%/v1}
       return
     fi
     sleep 0.1
@@ -91,23 +88,43 @@ replay() {
   docker run --rm --user "$(id -u):$(id -g)" --network host -v "$work:/work" "$GO_IMAGE" /work/replay-go "$@"
 }
 
+# Every operationId must lead the driver to its own parse function.
+replay -check-spec /work/openapi.json
+
 if [ $# -gt 0 ]; then
   run=$(cd "$1" && pwd)
-  cp -f /dev/null "$work/replay_go.json"
+  start_server "$run"
   status=0
-  replay -base "$(start_server "$run")" -out /work/replay_go.json || status=$?
-  cp "$work/replay_go.json" "$run/replay_go.json"
-  exit $status
+  replay -base "$server_url" -out /work/replay_go.json || status=$?
+  # Responses that don't decode are in the report. With no report the replay itself broke, so an
+  # earlier one is left alone.
+  if [ -s "$work/replay_go.json" ]; then
+    cp "$work/replay_go.json" "$run/replay_go.json"
+  else
+    echo "The replay wrote no report, so $run/replay_go.json wasn't updated." >&2
+    [ "$status" -ne 0 ] || status=1
+  fi
+  exit "$status"
 fi
 
-# Six operations decode, including a 204, a 404, a polled resource, an escaped path and an event
-# stream; the WebSocket exchange is skipped.
-replay -base "$(start_server conformance/replay-testdata/good)" -expect 6
-
-# A createdAt that isn't a string must not decode.
-if replay -base "$(start_server conformance/replay-testdata/bad)" >"$work/bad.log"; then
-  cat "$work/bad.log" >&2
-  echo "replay-go accepted replay-testdata/bad, so it isn't really decoding." >&2
+# Five operations decode, including a 204, a 404, a polled resource and an escaped path. The event
+# stream has only a raw body, and the WebSocket exchange is skipped. The output is compared too, so
+# neither of those can go missing unnoticed.
+start_server conformance/replay-testdata/good
+replay -base "$server_url" -expect 5 | tee "$work/good.log"
+if ! diff -u conformance/replay-testdata/good/expected-go.txt "$work/good.log" >&2; then
+  echo "replay-go's output on replay-testdata/good must match its expected-go.txt." >&2
   exit 1
 fi
-echo "openapi.json generates a Go client with a parse function for all $ops operations, and it decodes the replayed fixtures."
+
+# A createdAt that isn't a string, a JSON body with a status the spec doesn't declare, one that isn't
+# served as JSON, and an operation the client doesn't have must all fail, and nothing else may. The whole output is compared, so a server
+# or Docker failure doesn't pass for a decoding failure.
+start_server conformance/replay-testdata/bad
+status=0
+replay -base "$server_url" >"$work/bad.log" 2>&1 || status=$?
+if [ "$status" -ne 1 ] || ! diff -u conformance/replay-testdata/bad/expected-go.txt "$work/bad.log" >&2; then
+  echo "replay-go must exit 1 on replay-testdata/bad with the output in its expected-go.txt; it exited $status." >&2
+  exit 1
+fi
+echo "openapi.json generates a Go client that decodes the replayed fixtures."
