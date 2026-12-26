@@ -113,6 +113,11 @@ echo "==> Making the log and metrics stream responses decode what Render sends"
 # send/drop settings are closed enums. See the script.
 python3 "$DIR/stream-quirks.py" "$SPEC"
 
+echo "==> Declaring response bodies the spec leaves out"
+# The 404 for a missing metrics stream and the 201 for a new Postgres credential both carry JSON the
+# spec doesn't declare, so generated clients don't decode it. See the script.
+python3 "$DIR/response-bodies.py" "$SPEC"
+
 echo "==> Fixing numeric query parameter types"
 # The spec types every numeric query parameter as `number`, which the generator maps to Double or
 # Float — and Render accepts neither serialization: it rejects `resolutionSeconds=60.0` outright, and
