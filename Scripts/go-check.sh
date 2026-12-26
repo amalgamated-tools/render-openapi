@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Generates a Go client from openapi.json with oapi-codegen, builds conformance/replay-go against
 # it, and replays recordings through conformance/replay_server.py: every replayable response in
-# conformance/replay-go/testdata/good must decode, and testdata/bad must fail exactly as its
-# expected.txt says. So a spec change that breaks the Go client fails here, and so does a driver that
+# conformance/replay-testdata/good must decode, and replay-testdata/bad must fail exactly as its
+# expected-go.txt says. So a spec change that breaks the Go client fails here, and so does a driver that
 # stops really decoding.
 #
 # Usage: Scripts/go-check.sh [recording folder]
@@ -69,6 +69,7 @@ go_run sh -c 'gofmt -w render/parsers.gen.go && gofmt -l main.go render/extra.go
 # subshell would keep the server's PID from cleanup.
 start_server() {
   local log=$work/server-$RANDOM.log url
+  : >"$log"
   python3 conformance/replay_server.py "$1" --port 0 >"$log" 2>&1 &
   pids+=($!)
   for _ in $(seq 50); do
@@ -109,21 +110,21 @@ fi
 # Five operations decode, including a 204, a 404, a polled resource and an escaped path. The event
 # stream has only a raw body, and the WebSocket exchange is skipped. The output is compared too, so
 # neither of those can go missing unnoticed.
-start_server conformance/replay-go/testdata/good
+start_server conformance/replay-testdata/good
 replay -base "$server_url" -expect 5 | tee "$work/good.log"
-if ! diff -u conformance/replay-go/testdata/good/expected.txt "$work/good.log" >&2; then
-  echo "replay-go's output on testdata/good must match its expected.txt." >&2
+if ! diff -u conformance/replay-testdata/good/expected-go.txt "$work/good.log" >&2; then
+  echo "replay-go's output on replay-testdata/good must match its expected-go.txt." >&2
   exit 1
 fi
 
-# A createdAt that isn't a string, a JSON body with a status the spec doesn't declare, and one that
-# isn't served as JSON must all fail, and nothing else may. The whole output is compared, so a server
+# A createdAt that isn't a string, a JSON body with a status the spec doesn't declare, one that isn't
+# served as JSON, and an operation the client doesn't have must all fail, and nothing else may. The whole output is compared, so a server
 # or Docker failure doesn't pass for a decoding failure.
-start_server conformance/replay-go/testdata/bad
+start_server conformance/replay-testdata/bad
 status=0
 replay -base "$server_url" >"$work/bad.log" 2>&1 || status=$?
-if [ "$status" -ne 1 ] || ! diff -u conformance/replay-go/testdata/bad/expected.txt "$work/bad.log" >&2; then
-  echo "replay-go must exit 1 on testdata/bad with the output in its expected.txt; it exited $status." >&2
+if [ "$status" -ne 1 ] || ! diff -u conformance/replay-testdata/bad/expected-go.txt "$work/bad.log" >&2; then
+  echo "replay-go must exit 1 on replay-testdata/bad with the output in its expected-go.txt; it exited $status." >&2
   exit 1
 fi
 echo "openapi.json generates a Go client that decodes the replayed fixtures."

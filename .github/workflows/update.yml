@@ -147,7 +147,7 @@ jobs:
             echo
             outcome "$CHECK_OUTCOME"
             echo
-            echo "### Rust client generates and compiles"
+            echo "### Rust client generates and decodes replayed responses"
             echo
             outcome "$RUST_OUTCOME"
             echo

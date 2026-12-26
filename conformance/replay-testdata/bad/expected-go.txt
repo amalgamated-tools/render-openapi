@@ -1,4 +1,5 @@
-4 exchanges replayed, 3 operations: 0 decoded, 3 failed, 0 raw body only, 0 not replayable
+4 exchanges replayed, 4 operations: 0 decoded, 4 failed, 0 raw body only, 0 not replayable
+  GET /no-such-operation: no parse function
   GET /services: exchange 3: not decoded: a JSON body served as "text/plain"
   GET /services/{serviceId}: exchange 2: not decoded: the spec declares no JSON body for status 418
   GET /services/{serviceId}/deploys/{deployId}: exchange 0: Time.UnmarshalJSON: input is not a JSON string

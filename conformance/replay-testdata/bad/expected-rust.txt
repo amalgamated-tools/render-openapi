@@ -1,0 +1,4 @@
+4 exchanges replayed, 4 operations: 1 decoded, 3 failed, 0 skipped
+  GET /no-such-operation: exchange 4: no decoder for operationId "no-such-operation"
+  GET /services/{serviceId}: exchange 2: status 418 isn't declared
+  GET /services/{serviceId}/deploys/{deployId}: exchange 0: the body doesn't decode: invalid type: integer `5`, expected an RFC 3339 formatted date and time string at line 1 column 48
