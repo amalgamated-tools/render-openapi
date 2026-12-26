@@ -304,7 +304,7 @@ What keeps it from drifting:
 `replay-go/` walks `/__replay/exchanges` and decodes each replayable exchange (pinned with
 `X-Replay-Exchange`) with the parse function oapi-codegen generates from `openapi.json`.
 `Scripts/go-check.sh` generates the client, builds the driver and runs it. In CI it replays the
-fixtures in `replay-go/testdata`: everything in `good` must decode, and `bad` must fail exactly as its
+fixtures in `replay-go/testdata`: everything in `good` must decode, and `bad` must fail, each exactly as its
 `expected.txt` says, so a driver that stops really decoding fails too. To replay a conformance run instead:
 
 ```sh

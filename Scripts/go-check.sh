@@ -107,9 +107,14 @@ if [ $# -gt 0 ]; then
 fi
 
 # Five operations decode, including a 204, a 404, a polled resource and an escaped path. The event
-# stream has only a raw body, and the WebSocket exchange is skipped.
+# stream has only a raw body, and the WebSocket exchange is skipped. The output is compared too, so
+# neither of those can go missing unnoticed.
 start_server conformance/replay-go/testdata/good
-replay -base "$server_url" -expect 5
+replay -base "$server_url" -expect 5 | tee "$work/good.log"
+if ! diff -u conformance/replay-go/testdata/good/expected.txt "$work/good.log" >&2; then
+  echo "replay-go's output on testdata/good must match its expected.txt." >&2
+  exit 1
+fi
 
 # A createdAt that isn't a string, a JSON body with a status the spec doesn't declare, and one that
 # isn't served as JSON must all fail, and nothing else may. The whole output is compared, so a server
