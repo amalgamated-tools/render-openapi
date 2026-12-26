@@ -140,6 +140,8 @@ The general rule (treat response enums as open) covers these and any others.
 | `PATCH /services/{id}/routes/{routeId}` | `{"headers": route}` (the key looks copied from the headers endpoint) | The bare route object | 2026-12-13: still bare | **Client code**, as above |
 | `PUT /services/{id}/secret-files/{name}` | A secret file | An env-var shape, `{"key", "value"}` | 2026-12-13: now a secret file, `{name, content}`, so this looks fixed | **Client code** until confirmed again: don't rely on the body; use what you sent |
 | `GET /task-runs/events` (server-sent events) | A small event object | The whole task run, the same shape as `GET /task-runs/{id}` | 2026-11 | **Client code**: decode only `id` and `status` |
+| `POST /postgres/{id}/credentials` | `201` with no body declared (the description mentions an empty object) | `201` with `{}` | 2026-12-17 | `response-bodies.py`. **Client code**: list the credentials to read the new user |
+| `GET /metrics-stream/{ownerId}` with no stream set up | `404` with no body declared | `404` with the usual error body, `{"message": "not found"}` | 2026-12-17 | `response-bodies.py` |
 
 Since fixed in the spec (published 2026-12-14, in Render's `api` PR #41674), so their patches were
 removed:
@@ -165,7 +167,6 @@ error handling the spec documents for that operation.
 | `DELETE /build-sources/{id}` while a service is connected | not documented (`204`, `400`, `401`, `403`, `404`, `429`, `500`) | `409` "cannot delete build source while 1 service(s) are still connected; disconnect them first" | 2026-12-13 | **Client code**: delete or disconnect the services first, or handle a `409` |
 | `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | 2026-12-13: still `200` | **Client code**: accept any 2xx |
 | `POST /services/{id}/cache/purge` | `202` | `200`, empty body | 2026-12-13 | **Client code**: accept any 2xx |
-| `POST /postgres/{id}/credentials` | `202` | `201`, body `{}` | 2026-12-13 | **Client code**: accept any 2xx, and list the credentials to read the new user |
 | `POST /services/{id}/preview` | `200` | `201`, with the new preview's `deployId` and `service` | 2026-12-13 | **Client code**: accept any 2xx |
 | `DELETE /postgres/{id}/credentials/{username}` | `200` | `204`, empty body | 2026-12-13 | **Client code**: accept any 2xx |
 | `GET /services/{id}/routes`, `GET /services/{id}/headers` on a service that isn't a static site | `406` | `400` "invalid service type. Only static sites have routes" | 2026-08 | **Client code**: routes and headers exist only on static sites |
@@ -177,6 +178,9 @@ error handling the spec documents for that operation.
 
 Since fixed in the spec (published 2026-12-14): `GET /disks/{diskId}/snapshots` was documented as
 `201`. It's now `200`, which is what the API sends, so `disk-quirks.py` was removed.
+
+Since fixed in the spec: `POST /postgres/{id}/credentials` used to be documented as `202`; the spec now
+says `201`, which is what the API sends.
 
 Since fixed in the spec: `POST /environments/{id}/resources` used to be documented as `200` while
 the API sent `201`; the spec now says `201`. `POST /services/{id}/deploys` documents both of its

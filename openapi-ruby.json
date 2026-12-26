@@ -8081,7 +8081,14 @@
             "$ref": "#/components/responses/400BadRequest"
           },
           "404": {
-            "description": "metrics stream not found"
+            "description": "metrics stream not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/error"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/429RateLimit"
@@ -14209,7 +14216,14 @@
         },
         "responses": {
           "201": {
-            "description": "PostgreSQL user created successfully. The response body is an empty object; list the credentials to read the new user."
+            "description": "PostgreSQL user created successfully. The response body is an empty object; list the credentials to read the new user.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/400BadRequest"

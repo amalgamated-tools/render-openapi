@@ -148,7 +148,7 @@ Python SDK decodes both "successfully" into an empty result, so the caller silen
 | `DELETE /env-groups/{id}/services/{serviceId}` | `204` | `200` | Throwaway workspace |
 | `PUT /services/{id}/secret-files/{name}` | `201` | `200` | Throwaway workspace |
 | `POST /services/{id}/cache/purge` | `202` | `200`, empty body | Throwaway workspace |
-| `POST /postgres/{id}/credentials` | `202` | `201`, body `{}` | Throwaway workspace |
+| `POST /postgres/{id}/credentials` | `202` | `201`, body `{}` | Throwaway workspace. The spec now says `201`; `response-bodies.py` declares the body |
 | `PUT /build-sources/{id}/secret-files/{name}` | `201` | `200` | Throwaway workspace |
 | `DELETE /build-sources/{id}` while a service is connected | not declared | `409` | Throwaway workspace |
 | `DELETE /environments/{id}` on a project's last environment | a 4xx, or success | `500 internal server error` | Throwaway workspace, both runs |
@@ -179,6 +179,7 @@ status as unexpected rather than as a permissions error. `GET /services/{id}/env
 
 Both workspaces answered `404` on `GET /logs/streams/owner/{ownerId}` and
 `GET /metrics-stream/{ownerId}`. The spec allows this. It means no stream is set up.
+The metrics stream's `404` carries an error body the spec doesn't declare; `response-bodies.py` adds it.
 
 `PUT /logs/streams/owner/{ownerId}` replaces the stream rather than updating it: a body with only
 `preview` answered `200` with `endpoint: ""`, and a read afterwards still had the endpoint empty.
