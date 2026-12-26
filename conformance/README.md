@@ -336,8 +336,9 @@ Scripts/rust-check.sh conformance/out/<run-id>   # also writes replay_rust.json 
 
 A status the spec doesn't declare for the operation counts as a failure. A JSON body served with
 another content type doesn't, because progenitor's methods don't look at the content type. The three
-operations `Scripts/rust-spec.py` drops on purpose (the multipart upload, the event stream and the
-WebSocket) are reported as `not in openapi-rust.json` and don't fail the check. Any other operation
+operations `Scripts/rust-spec.py` drops on purpose don't fail the check: the multipart upload and the
+event stream are reported as `not in openapi-rust.json`, and the WebSocket as `not replayable`, like
+any other exchange the server can't replay. Any other operation
 without a decoder does: `gen_replay.py` fails if `openapi-rust.json` lacks an operation that
 `rust-spec.py` wouldn't drop, and the driver fails on an operationId it doesn't know.
 
